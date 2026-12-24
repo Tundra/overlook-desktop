@@ -1,0 +1,70 @@
+/* Shared with the web app; keep both copies in step. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@utility press {
+  transition:
+    color 150ms,
+    background-color 150ms,
+    border-color 150ms,
+    opacity 150ms,
+    scale 160ms var(--ease-out);
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled) {
+      scale: 0.97;
+    }
+  }
+}
+
+@utility motion-popover {
+  transform-origin: var(--trigger-anchor-point);
+  transition:
+    opacity 150ms var(--ease-out),
+    scale 150ms var(--ease-out);
+
+  &[data-entering],
+  &[data-exiting] {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-entering],
+    &[data-exiting] {
+      scale: 0.96;
+    }
+  }
+
+  &[data-exiting] {
+    transition-duration: 100ms;
+  }
+}
+
+@utility motion-overlay {
+  transition: opacity 200ms var(--ease-out);
+
+  &[data-entering],
+  &[data-exiting] {
+    opacity: 0;
+  }
+
+  &[data-exiting] {
+    transition-duration: 150ms;
+  }
+}
+
+@utility motion-dialog {
+  transition: scale 200ms var(--ease-out);
+
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-entering],
+    &[data-exiting] {
+      scale: 0.97;
+    }
+  }
+
+  &[data-exiting] {
+    transition-duration: 150ms;
+  }
+}

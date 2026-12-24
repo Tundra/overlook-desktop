@@ -1,0 +1,54 @@
+@import "tailwindcss";
+@import "./ayu-dark.css";
+@import "./motion.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* `:where` keeps this from outranking the dark theme's color-scheme. */
+:where(:root) {
+  color-scheme: light;
+}
+
+@theme {
+  --color-primary: var(--color-neutral-900);
+  --color-primary-hover: var(--color-neutral-800);
+  --color-primary-pressed: var(--color-neutral-700);
+  --color-on-primary: var(--color-white);
+
+  /* Darker than Tailwind's, so small muted text clears 4.5:1 on every surface. */
+  --color-neutral-400: oklch(0.54 0 0);
+  --color-neutral-500: oklch(0.48 0 0);
+  --color-red-600: oklch(0.55 0.17 20);
+}
+
+/* React Aria marks state with data attributes; `group-selected:` composes from this. */
+@custom-variant selected (&[data-selected]);
+
+/* React Aria components render visually-hidden inputs with position:absolute;
+   without a positioning context they can escape and cause page overflow. */
+[data-rac]:not(.absolute, .fixed, .sticky) {
+  position: relative;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--color-neutral-900);
+  background: var(--color-neutral-50);
+}
+
+/* A fixed-height app shell, not a scrolling document: pinning #root keeps a
+   stray scrollIntoView from shifting the whole UI. */
+#root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}

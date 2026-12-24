@@ -1,0 +1,48 @@
+{
+  "name": "crm-desktop",
+  "private": true,
+  "version": "0.22.0",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "bun run typecheck && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "app": "tauri dev",
+    "app:build": "tauri build",
+    "routes": "tsr generate",
+    "typecheck": "bun run routes && tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "rust:fmt": "cargo fmt --manifest-path src-tauri/Cargo.toml",
+    "rust:fmt:check": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+    "rust:lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "rust:lint:fix": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --fix --allow-dirty --allow-staged",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "rust:deny": "cargo deny --manifest-path src-tauri/Cargo.toml check"
+  },
+  "dependencies": {
+    "@tabler/icons-react": "^3.40.0",
+    "@tanstack/react-router": "^1.166.3",
+    "@tauri-apps/api": "^2.12.4",
+    "react": "^19.2.4",
+    "react-aria-components": "^1.16.0",
+    "react-dom": "^19.2.4",
+    "zustand": "^5.0.12"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.6",
+    "@tailwindcss/vite": "^4.2.1",
+    "@tanstack/router-cli": "^1.166.3",
+    "@tanstack/router-plugin": "^1.166.3",
+    "@tauri-apps/cli": "^2.12.4",
+    "@types/node": "^25.3.5",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^5.1.4",
+    "tailwindcss": "^4.2.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  }
+}

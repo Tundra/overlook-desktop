@@ -1,0 +1,121 @@
+# Overlook for Mac
+
+[Overlook](https://overlook.sh) lets your AI assistants search and read your iMessage history. This is the Mac app. It indexes your messages on your Mac and answers questions from the Overlook server, within the limits you set.
+
+The app needs Full Disk Access, which is a lot to ask for. Its source is public so that you can read exactly what it does with that access.
+
+## What it reads and what leaves your Mac
+
+- It reads your Messages and Contacts databases, read-only, and keeps a searchable copy on your Mac.
+- When your AI asks something, the matching messages go from your Mac through the Overlook server to your AI. You can pause this, limit it to people you added, or hide chats.
+- For people you add, facts such as message counts and dates are sent to the server.
+- Messages are uploaded for storage only if you turn on the cloud copy, which is off by default.
+
+[docs/data-flow.md](docs/data-flow.md) lists every file, network destination and request, with links into the code. The server is closed source.
+
+## Requirements
+
+An Apple silicon Mac. The minimum macOS version in `src-tauri/tauri.conf.json` is 10.15, which every Apple silicon Mac meets. Release builds also contain an Intel version, but it is untested.
+
+## Install
+
+Download the app from [overlook.sh](https://overlook.sh), move it to Applications, and open it. The app walks you through granting Full Disk Access. It updates itself.
+
+## Build from source
+
+You need [Bun](https://bun.sh), [Rust](https://rustup.rs), CMake and the Xcode Command Line Tools. The first build compiles llama.cpp and takes several minutes.
+
+```sh
+bun install
+BETTER_AUTH_URL=https://overlook.sh bun run app:build --bundles app \
+  --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+The app is written to `src-tauri/target/release/bundle/macos/Overlook.app`.
+
+- `BETTER_AUTH_URL` sets the default server. Without it the app uses `http://localhost:3002`; you can also change the server under "Advanced" on the sign-in screen.
+- The `--config` override skips the update archive, which needs a signing key.
+- The result is not signed with a Developer ID, so macOS may ask for Full Disk Access again after each rebuild. It has the same bundle identifier as the released app and shares its data folder.
+
+## How releases are built
+
+Releases are built, signed and notarized by a private CI pipeline, from the source published here under the matching version. You currently have to trust that match: the build does not run in this repository, and we do not offer reproducible builds. We plan to move the release build here.
+
+This repository is a mirror of a folder in a private monorepo, updated on every merge.
+
+## Development
+
+```sh
+bun install
+bun run app              # run the app with live reload
+
+bun run lint             # Biome
+bun run typecheck
+bun run rust:test        # needs no permissions and no real messages
+bun run rust:fmt
+bun run rust:lint        # clippy, warnings denied
+bun run rust:deny        # licenses and advisories; needs cargo-deny
+```
+
+React is in `src/`, Rust in `src-tauri/`. CI runs the checks on Linux. The tests build a synthetic `chat.db` in code, so they contain no personal data.
+
+### Full Disk Access in development
+
+macOS never prompts for Full Disk Access, so the app detects the state and points you to System Settings.
+
+With `bun run app`, macOS credits file access to your **terminal**, not to the app. Granting access to the development binary does nothing. There are two ways to work:
+
+**Use a copy of the database (recommended).** The grant to your terminal survives rebuilds.
+
+1. In System Settings → Privacy & Security → Full Disk Access, turn on your terminal.
+2. Quit the terminal completely and reopen it.
+3. Copy the database and point the app at it. An absolute path avoids surprises about the working directory.
+
+```sh
+mkdir -p fixtures
+cp ~/Library/Messages/chat.db* fixtures/
+CHAT_DB_PATH="$PWD/fixtures/chat.db" bun run app
+```
+
+Copy all the `chat.db*` files. The database runs in WAL mode, and `chat.db` alone is missing recent messages. `fixtures/` is git-ignored because it holds real messages. Never commit it. A database outside `~/Library/Messages` skips the permission screen.
+
+**Use a packaged app.** This is the only way to test the real permission flow. Build the app as above, then add `Overlook.app` under Full Disk Access and open it from Finder. A new grant usually needs a restart of the app.
+
+The "Restart app" button is hidden under `bun run app`, because restarting would leave the window without its dev server. Quit and run the command again.
+
+### State files
+
+The app keeps its data in `~/Library/Application Support/com.tundraspace.crm.imessage-agent/`. Development builds use separate files (`agent-state.dev.json`, `overlook.dev.db`, `ai-activity.dev.json`), so they can run next to an installed copy. Only the downloaded search model is shared.
+
+### Reading `chat.db`
+
+- `message.text` is often NULL. The text is then in `attributedBody`, decoded in `chatdb/typedstream.rs`.
+- `message.date` mixes seconds and nanoseconds in one table. Order by `SQL_NORMALIZED_DATE` from `chatdb/time.rs`, never by the raw column.
+- Without Full Disk Access, `Path::exists()` reports a protected file as missing. `permissions.rs` and `chatdb/mod.rs` look at the error kind instead.
+
+### Where things are
+
+| Path | What |
+| --- | --- |
+| `src/routes/`, `src/components/` | The window |
+| `src/lib/api.ts`, `src/lib/bridge.ts` | Every call from the window into Rust |
+| `src-tauri/src/lib.rs` | Tauri commands and startup |
+| `src-tauri/src/chatdb/`, `addressbook.rs` | Reading Messages and Contacts |
+| `src-tauri/src/store/` | The local searchable copy |
+| `src-tauri/src/embed/` | The search model and indexer |
+| `src-tauri/src/link/` | The connection the server asks questions over |
+| `src-tauri/src/rules.rs` | Which chats are added, hidden or uploaded |
+| `src-tauri/src/sync/`, `people/`, `feeds.rs` | Sign-in, adding people, chat facts, cloud copy |
+| `src-tauri/tests/` | Integration tests |
+
+## Bugs and security
+
+Report bugs in this repository's issues; see [CONTRIBUTING.md](CONTRIBUTING.md). For anything else, write to support@overlook.sh.
+
+Report security problems privately to security@overlook.sh; see [SECURITY.md](SECURITY.md).
+
+## License
+
+Copyright (C) 2026 Tundra Inc.
+
+Licensed under the GNU General Public License, version 3 only. See [LICENSE](LICENSE). The license covers the code, not the Overlook name, logo or icons; see [TRADEMARK.md](TRADEMARK.md).

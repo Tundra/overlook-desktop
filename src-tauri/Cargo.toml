@@ -1,0 +1,78 @@
+[package]
+name = "crm-desktop"
+version = "0.22.0"
+description = "Overlook for Mac: lets your AI assistants query your local iMessage history"
+license = "GPL-3.0-only"
+edition = "2021"
+rust-version = "1.77.2"
+publish = false
+
+[lib]
+name = "crm_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# `bundled` so we control the SQLite version and don't link against the system
+# library, which matters once this is a signed/notarized bundle.
+rusqlite = { version = "0.42", features = ["bundled"] }
+thiserror = "2"
+dirs = "5"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tokio = { version = "1", features = ["time", "sync", "macros", "rt"] }
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+gethostname = "0.5"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Git pin: crates.io 0.1.161 bundles a llama.cpp without the `gemma-embedding2` architecture.
+llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "feebf11b8f06f7bdac44a101bc226cb785920b66", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+# llama.cpp at -O0 with debug info adds hundreds of MB to every linked test binary, which
+# exhausted the CI runner's disk mid-link, and it embeds several times slower.
+[profile.dev.package.llama-cpp-sys-2]
+opt-level = 3
+debug = false
+
+# Keep internal symbols, source paths, and panic strings out of shipped binaries.
+[profile.release]
+strip = "symbols"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Warnings are errors in CI and the pre-push hook (`-D warnings`).
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+unsafe_code = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Documentation-shaped pedantic lints add noise without catching bugs.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+# `#[tauri::command]` handlers must take `AppHandle`/`State` by value.
+needless_pass_by_value = "allow"
+# Settings structs mirror flat JSON (the state file, the bridge status), one bool per switch.
+struct_excessive_bools = "allow"
