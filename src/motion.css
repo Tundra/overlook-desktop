@@ -67,3 +67,20 @@
     transition-duration: 150ms;
   }
 }
+
+/* A React Aria DisclosurePanel fades in when opened; closing is instant. */
+@utility motion-disclosure {
+  opacity: 0;
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 -4px;
+  }
+
+  [data-expanded] > & {
+    opacity: 1;
+    translate: none;
+    transition:
+      opacity 200ms var(--ease-out),
+      translate 200ms var(--ease-out);
+  }
+}

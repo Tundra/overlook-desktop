@@ -55,7 +55,7 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 
 Requests to the server follow a redirect only within the same scheme, host and port, so the device token and your data are not passed on to another site (`server.rs`). The link does not follow redirects.
 
-The window's interface is bundled with the app, and a content security policy stops it from loading anything from a website or contacting one (`tauri.conf.json`). Links open in your browser. The sign-in page opens only if it is on the server you are signing in to (`sync/pairing.rs`). "Send feedback" in the sidebar opens a form on `tally.so`, with the app version in the link (`src/components/shell/send-feedback-button.tsx`).
+The window's interface is bundled with the app, and a content security policy stops it from loading anything from a website or contacting one (`tauri.conf.json`). Links open in your browser. The sign-in page opens only if it is on the server you are signing in to (`sync/pairing.rs`). "Send feedback" in the sidebar opens a form on `tally.so`, with the app version in the link (`src/components/shell/send-feedback-button.tsx`). "Add to Claude", "Add to ChatGPT" and "Add to Gemini" open `claude.ai`, `chatgpt.com` and `gemini.google.com`. The Claude link carries the address of your Overlook server; for the others the app puts that address on your clipboard (`src/components/ai-access/connect-ai-card.tsx`).
 
 There is no analytics or crash reporting code in the app.
 
