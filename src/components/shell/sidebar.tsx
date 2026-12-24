@@ -7,6 +7,7 @@ import { MicrosoftNavLink } from '../microsoft/microsoft-nav-link';
 import { WorkspaceLabel } from '../ui/workspace-label';
 import { AccountCard } from './account-card';
 import { type NavIndicator, NavLink } from './nav-link';
+import { SendFeedbackButton } from './send-feedback-button';
 
 function imessageIndicator(sync: SyncStatus, permission?: PermissionStatus): NavIndicator {
   if (!permission) return { tone: 'checking', label: 'Checking Full Disk Access' };
@@ -47,6 +48,10 @@ export function Sidebar() {
         )}
         {outlookEnabled && <MicrosoftNavLink />}
       </nav>
+
+      <div className="shrink-0 px-3 py-3">
+        <SendFeedbackButton />
+      </div>
 
       <div className="mx-3 shrink-0 border-t border-neutral-200 py-3">
         <AccountCard />
