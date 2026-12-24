@@ -7,6 +7,6 @@ You are welcome to fork, change and share the code. If you distribute your versi
 - give it its own name, logo and icons
 - do not suggest that it is Overlook or is endorsed by Tundra Inc.
 
-You can say truthfully that your project is based on Overlook.
+The license requires you to keep the credit "Based on Overlook (https://overlook.sh) by Tundra Inc."; see [NOTICE](NOTICE). Stating that credit is not a use of the name that needs permission.
 
 Questions: support@overlook.sh.

@@ -4,6 +4,7 @@ import { Button } from 'react-aria-components';
 import { checkForUpdates, getAppVersion, getAutostart, setAutostart } from '../../lib/bridge';
 import { buttonClass } from '../../lib/button-class';
 import { SettingSwitch } from '../ui/setting-switch';
+import { LegalNotice } from './legal-notice';
 
 export function GeneralCard() {
   const [autostart, setAutostartState] = useState<boolean>();
@@ -61,6 +62,9 @@ export function GeneralCard() {
           <Button onPress={() => void check()} isDisabled={checking} className={buttonClass()}>
             {checking ? 'Checking…' : 'Check for updates'}
           </Button>
+        </div>
+        <div className="border-t border-neutral-100 pt-3">
+          <LegalNotice />
         </div>
       </div>
     </div>

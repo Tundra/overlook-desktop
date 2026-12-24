@@ -1,0 +1,30 @@
+Overlook for Mac
+Copyright (C) 2026 Tundra Inc.
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License, version 3 only, as
+published by the Free Software Foundation. It is distributed WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See LICENSE for the full text.
+
+
+Additional terms under section 7 of the GNU General Public License, version 3
+
+Attribution (section 7(b)). If you convey this program or a work based on
+it, you must preserve this attribution:
+
+    Based on Overlook (https://overlook.sh) by Tundra Inc.
+
+Keep it in two places:
+
+  1. in this NOTICE file, which must stay with the source; and
+  2. in the legal notice the work shows its users. Overlook shows its own
+     in Settings, under General. A work based on Overlook that has a user
+     interface must show the attribution there or somewhere as easy to find.
+
+Origin (section 7(c)). You may not misrepresent the origin of this program.
+A modified version must be marked in a reasonable way as different from the
+original.
+
+Trademarks (section 7(e)). This license grants no right to use the Overlook
+name, logo or icons, beyond stating the attribution above. See TRADEMARK.md.

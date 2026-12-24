@@ -122,4 +122,4 @@ Report security problems privately to security@overlook.sh; see [SECURITY.md](SE
 
 Copyright (C) 2026 Tundra Inc.
 
-Licensed under the GNU General Public License, version 3 only. See [LICENSE](LICENSE). The license covers the code, not the Overlook name, logo or icons; see [TRADEMARK.md](TRADEMARK.md). Code adapted from other projects keeps its own notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licensed under the GNU General Public License, version 3 only. See [LICENSE](LICENSE). If you share this app or a version of it, you must keep the credit "Based on Overlook by Tundra Inc." in the source and in the app's legal notice; [NOTICE](NOTICE) has the exact terms. The license covers the code, not the Overlook name, logo or icons; see [TRADEMARK.md](TRADEMARK.md). Code adapted from other projects keeps its own notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
