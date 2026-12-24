@@ -317,7 +317,7 @@ mod tests {
             "/Applications/Foo.app/Contents/MacOS/foo"
         )));
         assert!(!is_translocated(Path::new(
-            "/Users/x/code/desktop/src-tauri/target/debug/foo"
+            "/Users/x/code/overlook/src-tauri/target/debug/foo"
         )));
     }
 

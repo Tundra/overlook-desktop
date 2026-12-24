@@ -1,6 +1,5 @@
 //! Transcript windows over a chat's messages: the unit both search legs rank
-//! and the indexer embeds. The server chunks other
-//! message sources the same way, with larger windows.
+//! and the indexer embeds.
 //!
 //! Tapbacks are left out: their text repeats the message they react to, which
 //! would rank the reaction beside (or above) the original.

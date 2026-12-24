@@ -110,7 +110,7 @@ pub struct RetrieveQuery<'a> {
     pub limit: u32,
 }
 
-/// A chunk one or both legs ranked. Ranks start at 1; fusing them is the server's job.
+/// A chunk one or both legs ranked. Ranks start at 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {

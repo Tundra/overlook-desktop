@@ -28,7 +28,7 @@ This describes the code in this repository. Each claim names the file it comes f
 
 ## What it stores on your Mac
 
-Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-agent/`. Development builds use the `.dev` names (`lib.rs`, `run`).
+Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-agent/`. Development builds use the `.dev` names (`data_dir.rs`).
 
 | File | Contents |
 | --- | --- |
@@ -38,8 +38,9 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 | `models/` | The search model and a file recording which app version last warmed it up (`embed/model.rs`, `embed/supervisor.rs`) |
 
 - **These files are not encrypted by the app.** That includes the device token, which is plain text in `agent-state.json`. They are protected by your macOS account and by FileVault if you use it.
+- The folder and the files in it are readable only by your macOS account; the app tightens older files when it starts (`data_dir.rs`, `private_fs.rs`). **Other programs running under your account can still read this copy, and macOS Full Disk Access protection does not cover it.**
 - **Deleted and edited messages can remain in `overlook.db`.** Edits, unsends and single deletions made after a message was indexed are not picked up (`store/ingest.rs`).
-- Signing out removes the device token, account and list of added people. It leaves `overlook.db`, the activity log, the model, and your pause, visibility and hidden-chat settings (`state.rs`, `unpaired`). To remove everything, quit the app and delete the folder.
+- Signing out removes the device token, account and list of added people from this Mac, and unregisters it with the server (see "HTTP requests"). It leaves `overlook.db`, the activity log, the model, and your pause, visibility and hidden-chat settings (`state.rs`, `unpaired`). To remove everything, quit the app and delete the folder.
 - After you first sign in, the app adds a login item so it starts with your Mac. You can turn that off in Settings (`autostart.rs`).
 
 ## Where it connects
@@ -50,7 +51,11 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 | `overlook.sh/download/desktop-latest.json`, then `crm.tundraspace.com/download/desktop-latest.json` if the first gives no usable answer | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
-`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen, and an `http://` address there means no TLS. The window's interface is bundled with the app. Links such as the sign-in page open in your browser. "Send feedback" in Settings opens a form on `tally.so`, with the app version in the link (`src/components/settings/send-feedback-link.tsx`).
+`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
+
+Requests to the server follow a redirect only within the same scheme, host and port, so the device token and your data are not passed on to another site (`server.rs`). The link does not follow redirects.
+
+The window's interface is bundled with the app, and a content security policy stops it from loading anything from a website or contacting one (`tauri.conf.json`). Links open in your browser. The sign-in page opens only if it is on the server you are signing in to (`sync/pairing.rs`). "Send feedback" in Settings opens a form on `tally.so`, with the app version in the link (`src/components/settings/send-feedback-link.tsx`).
 
 There is no analytics or crash reporting code in the app.
 
@@ -101,7 +106,7 @@ All of these go to your Overlook server. After pairing they carry the device tok
 | `POST /api/device/people/add` | You add someone | That chat's identifiers, handle, contact name, chat name, participants and their names, last message time and message count |
 | `POST /api/device/people/hide` | You hide or show someone you added | Their handle, and hidden or not |
 | `GET /api/imessage/tracked-handles` | After either of those, or when the hash from `server.info` differs, at most once a minute | Nothing more. Returns the people you added and hid, and the chats stored or removed |
-| `POST /api/device/unregister` | You sign out | Nothing more. It is tried once: if the Mac is offline, the server is not told |
+| `POST /api/device/unregister` | You sign out | Nothing more. It removes this Mac from your account. **If this is your account's active Mac, the server then deletes the account's cloud copy.** It is tried once: if the Mac is offline, the server is not told and deletes nothing |
 | `GET /api/device/sources` | Not used in this version; the page that calls it is switched off (`src/lib/features.ts`) | Nothing more |
 
 ### Only while the cloud copy is on
@@ -121,7 +126,7 @@ Attachment files are never uploaded. Turning the cloud copy off stops uploads an
 - **Pause AI access** closes the link and keeps it closed until you resume, so nothing can be asked. It does not stop cloud copy uploads. The server is told about the pause so that it can stop AI reading the stored copy (`link/mod.rs`, `sync/access.rs`).
 - **Which chats AI can see**: all chats, or only people you added and the groups they are in. A new install asks you to choose right after sign-in, and until you do, the narrower option applies (`state.rs`, `effective_ai_visibility`). Applied to `directory.list`, `messages.range`, `grep` and `retrieve` before the query runs (`rules.rs`, `link/access.rs`).
 - **Hide from AI** removes a chat, or every chat a hidden person is in, from those same four methods. Hidden chats still appear in the chat facts, marked as hidden, and are still uploaded if the cloud copy includes them.
-- **Rate limit**: 60 requests a minute, and a separate 120 a minute for `feed.changes` (`link/limit.rs`, `link/methods.rs`).
+- **Rate limit**: an allowance of 60 requests that refills at 60 a minute, so up to about 120 can pass in the first minute and 60 in each one after. `feed.changes` has its own allowance of 120, refilled at 120 a minute. `ping` and `server.info`, which return nothing from your messages, are not limited. The allowance starts full each time the app starts (`link/limit.rs`, `link/methods.rs`).
 - **Recent AI access** records every answered `directory.list`, `messages.range`, `grep` and `retrieve`: the time, method, query and number of results. It also records when the server's list of added people changes. It does not record refused requests or `feed.changes`. The log stays on your Mac (`activity.rs`).
 
 ### What these controls cannot do
@@ -132,14 +137,14 @@ Attachment files are never uploaded. Turning the cloud copy off stops uploads an
 
 ## The search model
 
-The app downloads EmbeddingGemma 2 (about 310 MB) from a fixed revision on Hugging Face. The URL, size and SHA-256 are constants in `embed/model.rs`. The file is used only if its SHA-256 matches; otherwise it is deleted. The request contains no account or message data, but Hugging Face sees your IP address, as any website would.
+The app downloads EmbeddingGemma 2 (about 310 MB) from a fixed revision on Hugging Face. The URL, size and SHA-256 are constants in `embed/model.rs`. The SHA-256 is checked after the download and again each time the model is loaded; a file that does not match is deleted and not used. The request contains no account or message data, but Hugging Face sees your IP address, as any website would.
 
-The model runs in a separate process on your Mac (`embed/child.rs`). Message text is not sent to an embedding service.
+The model runs in a separate process on your Mac. That process is this same app started in another mode. It accepts no file paths, works only on files in the app's own folder, and stops if they are missing, invalid or links to somewhere else (`embed/child.rs`). Message text is not sent to an embedding service.
 
 ## Updates
 
 Release builds check for updates and **install them automatically**. If the window is hidden the app then restarts itself; if it is open, it asks you to restart (`updates.rs`).
 
-The updater accepts a download only if its signature matches the public key in `tauri.conf.json`. This is separate from Apple's code signing. The check is a plain request without an account or device token, but the server sees your IP address.
+The updater accepts a download only if its signature matches the public key in `tauri.conf.json` and was made for the version being offered, so an older release cannot be passed off as a newer one. This is separate from Apple's code signing. The check is a plain request without an account or device token, but the server sees your IP address.
 
 Automatic updates mean that you trust whoever holds that signing key with future versions of the app, not just the version you read.

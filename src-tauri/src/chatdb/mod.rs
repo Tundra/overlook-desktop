@@ -30,8 +30,8 @@ pub enum ChatDbError {
         "Could not open {0}.\n\nThis is almost always macOS Full Disk Access. \
 Grant it in System Settings > Privacy & Security > Full Disk Access, then \
 restart this app.\n\nTo develop without granting access, copy the database \
-and set {1}:\n  cp ~/Library/Messages/chat.db* desktop/fixtures/\n  \
-{1}=desktop/fixtures/chat.db"
+and set {1}:\n  cp ~/Library/Messages/chat.db* fixtures/\n  \
+{1}=\"$PWD/fixtures/chat.db\""
     )]
     AccessDenied(String, &'static str),
 

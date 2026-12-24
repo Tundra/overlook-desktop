@@ -1,6 +1,6 @@
 //! The actual reads.
 //!
-//! Schema notes (see `submodules/mac_messages_mcp/mac_messages_mcp/messages.py`):
+//! Schema notes (see `messages.py` in github.com/carterlasalle/mac_messages_mcp):
 //!   `message`            — one row per message; `handle_id` -> `handle.ROWID`
 //!   `handle`             — `id` is the phone number / email string
 //!   `chat`               — conversations; `display_name` set for named groups

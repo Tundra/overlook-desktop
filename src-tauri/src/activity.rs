@@ -9,6 +9,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::private_fs;
+
 pub const CAPACITY: usize = 200;
 /// Not a request: the server changed who counts as added.
 pub const PEOPLE_UPDATED: &str = "people.updated";
@@ -79,7 +81,9 @@ impl ActivityLog {
         }
         // Written under the lock, so two replies cannot rename an older list over a newer one.
         if let Ok(bytes) = serde_json::to_vec(&*entries) {
-            self.persist(&bytes);
+            if let Err(error) = private_fs::write_atomic(&self.path, &bytes) {
+                eprintln!("could not save the AI activity: {error}");
+            }
         }
     }
 
@@ -89,16 +93,6 @@ impl ActivityLog {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<ActivityEntry>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn persist(&self, bytes: &[u8]) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        if fs::write(&tmp, bytes).is_ok() {
-            let _ = fs::rename(&tmp, &self.path);
-        }
     }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "crm-desktop"
-version = "0.22.1"
+version = "0.22.2"
 description = "Overlook for Mac: lets your AI assistants query your local iMessage history"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -37,9 +37,15 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 # Git pin: crates.io 0.1.161 bundles a llama.cpp without the `gemma-embedding2` architecture.
 llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "feebf11b8f06f7bdac44a101bc226cb785920b66", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
-libc = "0.2"
+
+# Hardware SHA-256: the search model (310 MB) is hashed each time it is loaded.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -49,6 +55,10 @@ tempfile = "3"
 [profile.dev.package.llama-cpp-sys-2]
 opt-level = 3
 debug = false
+
+# Hashing the search model takes seconds instead of a fraction of one without this.
+[profile.dev.package.sha2]
+opt-level = 3
 
 # Keep internal symbols, source paths, and panic strings out of shipped binaries.
 [profile.release]

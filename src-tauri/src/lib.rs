@@ -2,13 +2,16 @@ pub mod activity;
 pub mod addressbook;
 pub mod autostart;
 pub mod chatdb;
+pub mod data_dir;
 pub mod embed;
 pub mod feeds;
 pub mod link;
 pub mod people;
 pub mod permissions;
 pub mod platform;
+pub mod private_fs;
 pub mod rules;
+pub mod server;
 pub mod state;
 pub mod store;
 pub mod sync;
@@ -22,6 +25,7 @@ use std::time::Duration;
 
 use activity::{ActivityEntry, ActivityLog};
 use chatdb::{Conversation, DbStatus, Message};
+use data_dir::DataDir;
 use embed::supervisor::{IndexRuntime, IndexStatus};
 #[cfg(target_os = "macos")]
 use permissions::AccessState;
@@ -450,27 +454,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            // Dev shares the bundle identifier (and thus the app data dir) with
-            // the packaged app; a separate file keeps a localhost pairing out of prod.
-            let state_file = if tauri::is_dev() {
-                "agent-state.dev.json"
-            } else {
-                "agent-state.json"
-            };
-            let data_dir = app.path().app_data_dir().expect("app data dir unavailable");
-            let store_file = if tauri::is_dev() {
-                "overlook.dev.db"
-            } else {
-                "overlook.db"
-            };
-            let activity_file = if tauri::is_dev() {
-                "ai-activity.dev.json"
-            } else {
-                "ai-activity.json"
-            };
-            app.manage(StateStore::load(data_dir.join(state_file)));
-            app.manage(Arc::new(store::Store::new(data_dir.join(store_file))));
-            app.manage(ActivityLog::load(data_dir.join(activity_file)));
+            let data = DataDir::locate()?;
+            if let Err(error) = data.prepare() {
+                eprintln!("could not make the data folder private: {error}");
+            }
+            app.manage(StateStore::load(data.state()));
+            app.manage(Arc::new(store::Store::new(data.store())));
+            app.manage(ActivityLog::load(data.activity()));
+            app.manage(data);
             app.manage(PairingSession::default());
             app.manage(sync::SyncRuntime::default());
             app.manage(link::LinkRuntime::default());

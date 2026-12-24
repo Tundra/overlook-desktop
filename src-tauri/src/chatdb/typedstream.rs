@@ -6,7 +6,8 @@
 //!
 //! A full typedstream parser is a large amount of work. This is the pragmatic
 //! subset used by every tool in the wild (ported from `mac_messages_mcp`'s
-//! `extract_body_from_attributed`, `messages.py:92-165`): locate the first
+//! `extract_body_from_attributed`, `messages.py:92-165`; its license is in
+//! `THIRD_PARTY_NOTICES.md`): locate the first
 //! `NSString` class marker, skip its 5-byte header, read a variable-length
 //! integer, and take that many bytes of UTF-8.
 //!

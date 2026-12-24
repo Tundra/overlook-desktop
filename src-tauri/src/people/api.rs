@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::server;
 use crate::store::query::{Chat, Participant};
 use crate::sync::api::REVOKED_ERROR;
 
@@ -160,13 +161,9 @@ pub struct PeopleClient {
 
 impl PeopleClient {
     pub fn new(base_url: &str) -> Result<Self, PeopleError> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(TIMEOUT)
-            .build()
-            .map_err(|e| PeopleError::local(e.to_string()))?;
         Ok(Self {
-            http,
-            base: base_url.trim_end_matches('/').to_string(),
+            http: server::http_client(TIMEOUT).map_err(|e| PeopleError::local(e.to_string()))?,
+            base: server::normalize(base_url).map_err(|e| PeopleError::local(e.to_string()))?,
         })
     }
 

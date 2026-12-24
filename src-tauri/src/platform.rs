@@ -12,8 +12,9 @@ pub fn open_url(url: &str) -> Result<(), String> {
     let mut command = std::process::Command::new("open");
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
+        // Not `cmd /C start`: a shell would interpret characters in the address.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
         c
     };
     #[cfg(target_os = "linux")]

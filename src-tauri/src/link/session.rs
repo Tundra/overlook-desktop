@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::feeds::FeedHeads;
+use crate::server;
 use crate::store::query::Counts;
 
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -57,8 +58,8 @@ pub enum SessionError {
     Silent(Duration),
     #[error(transparent)]
     WebSocket(#[from] tungstenite::Error),
-    #[error("invalid link url: {0}")]
-    InvalidUrl(String),
+    #[error(transparent)]
+    Address(#[from] server::AddressError),
     #[error("device token is not a valid header value")]
     InvalidToken,
 }
@@ -163,15 +164,9 @@ struct Hello<'a> {
 
 /// `https://overlook.sh` -> `wss://overlook.sh/api/device/link`.
 pub fn link_url(server_url: &str) -> Result<String, SessionError> {
-    let base = server_url.trim_end_matches('/');
-    let rest = if let Some(rest) = base.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = base.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        return Err(SessionError::InvalidUrl(server_url.to_owned()));
-    };
-    Ok(format!("{rest}/api/device/link"))
+    // `https` becomes `wss`, and `http` becomes `ws`.
+    let base = server::normalize(server_url)?.replacen("http", "ws", 1);
+    Ok(format!("{base}/api/device/link"))
 }
 
 async fn connect(
@@ -438,6 +433,7 @@ mod tests {
             "ws://localhost:3002/api/device/link"
         );
         assert!(link_url("ftp://x").is_err());
+        assert!(link_url("http://example.com").is_err());
     }
 
     #[tokio::test]

@@ -1,7 +1,8 @@
 //! The embedding model file: fetched on first need, resumed after an
-//! interruption, and only given its final name once the SHA-256 matches.
+//! interruption, and only given its final name once the SHA-256 matches. The
+//! process that loads it checks the hash again.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,8 @@ use reqwest::header::RANGE;
 use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
 
+use crate::private_fs;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ModelSpec<'a> {
     pub file_name: &'a str,
@@ -20,7 +23,7 @@ pub struct ModelSpec<'a> {
     pub bytes: u64,
 }
 
-/// EmbeddingGemma 2, text model, 8-bit. The host will move to our own bucket.
+/// EmbeddingGemma 2, text model, 8-bit.
 pub const EMBEDDING_GEMMA: ModelSpec<'static> = ModelSpec {
     file_name: "embeddinggemma-2-Q8_0.gguf",
     url: "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/6ea3e3a309d12a4779cfda98b8c19800d2d5da71/embeddinggemma-2-Q8_0.gguf",
@@ -76,7 +79,7 @@ pub fn download(
     if is_present(dir, spec) {
         return Ok(target);
     }
-    fs::create_dir_all(dir)?;
+    private_fs::create_dir(dir)?;
     let part = part_path(dir, spec);
 
     let mut have = fs::metadata(&part).map_or(0, |meta| meta.len());
@@ -94,12 +97,18 @@ pub fn download(
         });
     }
 
-    if sha256_hex(&part)? != spec.sha256 {
-        fs::remove_file(&part)?;
-        return Err(DownloadError::HashMismatch);
-    }
+    verify(&part, spec)?;
     fs::rename(&part, &target)?;
     Ok(target)
+}
+
+/// Deletes a file that fails the check, so the next attempt downloads it again.
+pub fn verify(file: &Path, spec: &ModelSpec<'_>) -> Result<(), DownloadError> {
+    if sha256_hex(file)? == spec.sha256 {
+        return Ok(());
+    }
+    fs::remove_file(file)?;
+    Err(DownloadError::HashMismatch)
 }
 
 /// Appends to `part` from byte `have`. Returns the new length.
@@ -123,11 +132,11 @@ fn fetch(
     let mut response = request.send().map_err(http)?;
 
     let mut file = match response.status() {
-        StatusCode::PARTIAL_CONTENT => OpenOptions::new().append(true).open(part)?,
+        StatusCode::PARTIAL_CONTENT => private_fs::append(part)?,
         // The server ignored the range and is sending the whole file.
         StatusCode::OK => {
             have = 0;
-            File::create(part)?
+            private_fs::recreate(part)?
         }
         status => {
             if status == StatusCode::RANGE_NOT_SATISFIABLE {

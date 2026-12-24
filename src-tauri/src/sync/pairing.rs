@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::chatdb;
 use crate::platform;
+use crate::server;
 use crate::state::{forget_chunk_acks, StateStore};
 use crate::sync::api::{CrmClient, DeviceCodeResponse, TokenPoll};
 
@@ -86,29 +87,18 @@ impl PairingSession {
     }
 }
 
-fn absolute(base: &str, uri: &str) -> String {
-    if uri.starts_with("http") {
-        uri.to_string()
-    } else {
-        format!("{}{}", base.trim_end_matches('/'), uri)
-    }
-}
-
 pub fn start(app: &AppHandle, server_url: &str) -> Result<PairingInfo, String> {
-    let server_url = server_url.trim().trim_end_matches('/').to_string();
-    if !server_url.starts_with("http") {
-        return Err("Server URL must start with http(s)://".into());
-    }
-
+    let server_url = server::normalize(server_url).map_err(|e| e.to_string())?;
     let client = CrmClient::new(&server_url)?;
     let code = client.device_code()?;
 
-    let verification_uri = absolute(
+    let verification_uri = server::page(
         &server_url,
         code.verification_uri_complete
             .as_deref()
             .unwrap_or(&code.verification_uri),
-    );
+    )
+    .map_err(|e| e.to_string())?;
 
     let user_code = code.user_code.clone();
     app.state::<PairingSession>().begin(server_url, code);

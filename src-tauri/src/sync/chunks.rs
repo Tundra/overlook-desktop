@@ -19,7 +19,7 @@ use crate::store::chunk::{self, KeyedChunk, ManifestEntry};
 use crate::store::Store;
 use crate::sync::pairing::APP_VERSION;
 
-/// These stay below the limits the server enforces on one request.
+/// The most one request carries.
 const MANIFEST_KEYS: usize = 20_000;
 const MANIFEST_CHATS: usize = 100;
 const UPLOAD_CHUNKS: usize = 50;
@@ -126,7 +126,7 @@ pub fn sync(
     for chat in due {
         let entries = local(store.read(|conn| chunk::manifest(conn, chat, MODEL_ID)))?;
         if entries.len() > MANIFEST_KEYS {
-            eprintln!("cloud copy: {chat} has too many chunks to send");
+            eprintln!("cloud copy: a chat has too many chunks to send");
             cache
                 .refused
                 .insert(chat.clone(), (fingerprint(&entries), now + REFUSED_RETRY));

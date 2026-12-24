@@ -14,7 +14,7 @@ use crate::{link, sync, tray_indicator, updates};
 
 const TRAY_ID: &str = "main";
 /// Larger than the menu bar needs, so the ring stays sharp on a Retina display.
-const ICON: Image<'_> = tauri::include_image!("./icons/128x128.png");
+const ICON: Image<'_> = tauri::include_image!("./icons/tray.png");
 
 struct IndexIndicator {
     status_item: MenuItem<Wry>,
@@ -54,7 +54,7 @@ pub fn show_index_status(app: &AppHandle, status: &IndexStatus) {
                 ),
                 None => ICON,
             };
-            let _ = tray.set_icon(Some(icon));
+            let _ = tray.set_icon_with_as_template(Some(icon), true);
         }
     }
     *shown = Some(next);
@@ -130,6 +130,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(ICON)
+        .icon_as_template(true)
         .tooltip(if ai_paused {
             "Overlook: AI access paused"
         } else {

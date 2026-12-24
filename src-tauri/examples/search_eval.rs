@@ -31,8 +31,7 @@ use serde::{Deserialize, Serialize};
 
 /// Deep enough to tell "ranked low" from "not retrieved".
 const LEG_DEPTH: u32 = 50;
-/// The weights the server fuses the two legs with.
-const SERVER_FUSION: Fusion = Fusion {
+const DEFAULT_FUSION: Fusion = Fusion {
     k: 60.0,
     vector_weight: 0.5,
 };
@@ -385,7 +384,7 @@ fn evaluate(conn: &Connection, item: &Item, vectors: &HashMap<String, Vec<f32>>)
         category: item.category.clone(),
         gold: item.gold.len(),
         gold_resolved: resolved.len(),
-        queries: legs.iter().map(|legs| legs.ranks(SERVER_FUSION)).collect(),
+        queries: legs.iter().map(|legs| legs.ranks(DEFAULT_FUSION)).collect(),
         legs,
         literal,
     }
@@ -556,7 +555,7 @@ fn report(results: &[ItemResult], details: bool) {
         .flat_map(|r| &r.legs)
         .any(|legs| !legs.vector.is_empty());
     if has_vectors {
-        println!("\nFusion settings, per query (the server uses k=60, vector weight 0.5):");
+        println!("\nFusion settings, per query:");
         for k in GRID_K {
             for vector_weight in GRID_VECTOR_WEIGHT {
                 let mut tally = Tally::default();

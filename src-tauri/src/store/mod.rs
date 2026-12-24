@@ -9,7 +9,6 @@ pub mod ingest;
 pub mod query;
 mod schema;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -19,6 +18,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionB
 
 use crate::addressbook::Names;
 use crate::chatdb::ChatDbError;
+use crate::private_fs;
 pub use ingest::IngestOutcome;
 use schema::{
     CHUNK_KEY_SCHEMA, CHUNK_REV_TRIGGERS, FEED_SCHEMA, META_CHUNK_REV, META_FEED_EPOCH,
@@ -37,6 +37,8 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     ChatDb(#[from] ChatDbError),
+    #[error("local store: not a store of this app version")]
+    NotAStore,
 }
 
 /// WAL lets the link read from one connection while ingest writes on the other.
@@ -62,6 +64,24 @@ impl Store {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let store = Self::new(path);
         store.connections()?;
+        Ok(store)
+    }
+
+    /// Never creates, replaces or upgrades: anything but a current store is an error.
+    pub fn open_existing(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        let store = Self::new(path);
+        // Read-only first, because opening for writing already changes a file's journal mode.
+        if schema_version(&open_reader(&store.path)?)? != Some(SCHEMA_VERSION) {
+            return Err(StoreError::NotAStore);
+        }
+        let writer = open_writer(
+            &store.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        *lock(&store.connections) = Some(Arc::new(Connections {
+            writer: Mutex::new(writer),
+            reader: Mutex::new(open_reader(&store.path)?),
+        }));
         Ok(store)
     }
 
@@ -112,7 +132,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn open_connections(path: &Path) -> Result<Connections, StoreError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        private_fs::create_dir(parent)?;
     }
     let writer = if let Some(current) = open_current(path)? {
         current
@@ -121,25 +141,28 @@ fn open_connections(path: &Path) -> Result<Connections, StoreError> {
         create(path)?
     };
 
+    Ok(Connections {
+        writer: Mutex::new(writer),
+        reader: Mutex::new(open_reader(path)?),
+    })
+}
+
+fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
     let reader = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     reader.busy_timeout(BUSY_TIMEOUT)?;
     reader.pragma_update(None, "query_only", true)?;
-
-    Ok(Connections {
-        writer: Mutex::new(writer),
-        reader: Mutex::new(reader),
-    })
+    Ok(reader)
 }
 
-/// `None` when the file is missing, not a database, or from a schema version it cannot upgrade.
+/// `None` when the file is missing, a link, not a database, or too old or new to upgrade.
 fn open_current(path: &Path) -> Result<Option<Connection>, StoreError> {
-    if !path.exists() {
+    if !path.exists() || path.is_symlink() {
         return Ok(None);
     }
-    let opened = open_writer(path).and_then(|mut conn| {
+    let opened = open_writer(path, OpenFlags::default()).and_then(|mut conn| {
         let version = match schema_version(&conn)? {
             Some(version) if (UPGRADABLE_FROM..SCHEMA_VERSION).contains(&version) => {
                 upgrade(&mut conn)?
@@ -197,8 +220,13 @@ fn upgrade(conn: &mut Connection) -> rusqlite::Result<Option<i64>> {
     Ok(Some(SCHEMA_VERSION))
 }
 
-fn create(path: &Path) -> rusqlite::Result<Connection> {
-    let mut conn = open_writer(path)?;
+fn create(path: &Path) -> Result<Connection, StoreError> {
+    // SQLite gives `-wal` and `-shm` the mode of the database file.
+    match private_fs::create_new(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
+        _ => {}
+    }
+    let mut conn = open_writer(path, OpenFlags::default())?;
     let tx = conn.transaction()?;
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(FEED_SCHEMA)?;
@@ -220,8 +248,8 @@ fn create(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn open_writer(path: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
+fn open_writer(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -252,13 +280,7 @@ fn schema_version(conn: &Connection) -> rusqlite::Result<Option<i64>> {
 
 fn remove_files(path: &Path) -> Result<(), StoreError> {
     for suffix in ["", "-wal", "-shm"] {
-        let mut file = path.as_os_str().to_owned();
-        file.push(suffix);
-        match fs::remove_file(PathBuf::from(file)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        private_fs::remove(&private_fs::with_suffix(path, suffix))?;
     }
     Ok(())
 }

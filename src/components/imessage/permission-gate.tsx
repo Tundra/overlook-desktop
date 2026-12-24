@@ -172,7 +172,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
             <code className="font-mono">bun run app:build</code>), where this is a one-time switch.
             For day-to-day development, skip permissions entirely and point{' '}
             <code className="font-mono">CHAT_DB_PATH</code> at a fixture copy — see{' '}
-            <code className="font-mono">desktop/README.md</code>.
+            <code className="font-mono">README.md</code>.
           </p>
         )}
 

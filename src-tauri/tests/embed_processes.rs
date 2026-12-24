@@ -1,15 +1,16 @@
-//! The indexer and query-helper child processes, end to end with the real
-//! model. Ignored by default: set `OVERLOOK_EMBED_MODEL` to the GGUF's path and
+//! The indexer and query-helper child processes, end to end. The tests with the
+//! real model are ignored by default: set `OVERLOOK_EMBED_MODEL` to the GGUF's path and
 //! run `cargo test --test embed_processes -- --ignored --nocapture --test-threads 1`.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crm_desktop_lib::embed::child::{IndexerEvent, INDEX_FLAG};
-use crm_desktop_lib::embed::model::{self, EMBEDDING_GEMMA};
+use crm_desktop_lib::data_dir::DataDir;
+use crm_desktop_lib::embed::child::{IndexerEvent, INDEX_FLAG, QUERY_FLAG};
+use crm_desktop_lib::embed::model::EMBEDDING_GEMMA;
 use crm_desktop_lib::embed::query::HelperEmbedder;
 use crm_desktop_lib::embed::signals::PACE_OVERRIDE;
 use crm_desktop_lib::embed::supervisor::{Config, IndexState, IndexStatus, Supervisor};
@@ -27,8 +28,38 @@ fn model() -> PathBuf {
     PathBuf::from(std::env::var("OVERLOOK_EMBED_MODEL").expect("OVERLOOK_EMBED_MODEL"))
 }
 
-fn seeded_store(dir: &Path, chunks: usize) -> Store {
-    let store = Store::open(dir.join("overlook.db")).expect("store");
+/// Where the app keeps its data when `home` is the home folder.
+fn data_dir(home: &Path) -> DataDir {
+    let data = DataDir::under(&home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        "data"
+    }));
+    data.prepare().expect("data dir");
+    data
+}
+
+fn app(home: &Path) -> Command {
+    let mut command = Command::new(APP);
+    command
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"));
+    command
+}
+
+/// The same for children that library code starts, which inherit this process's environment.
+fn move_home(home: &Path) {
+    std::env::set_var("HOME", home);
+    std::env::set_var("XDG_DATA_HOME", home.join("data"));
+}
+
+fn install_model(data: &DataDir) {
+    std::fs::create_dir_all(data.models()).expect("models dir");
+    std::fs::copy(model(), data.model()).expect("copy model");
+}
+
+fn seeded_store(data: &DataDir, chunks: usize) -> Store {
+    let store = Store::open(data.store()).expect("store");
     store
         .write(|conn| {
             let tx = conn.transaction()?;
@@ -48,12 +79,9 @@ fn seeded_store(dir: &Path, chunks: usize) -> Store {
 }
 
 /// Runs the indexer to completion and returns its events with the seconds from `Ready` to exit.
-fn run_indexer(store: &Store, dir: &Path, pace: &str) -> (Vec<IndexerEvent>, f64) {
-    let mut child = Command::new(APP)
+fn run_indexer(home: &Path, pace: &str) -> (Vec<IndexerEvent>, f64) {
+    let mut child = app(home)
         .args([INDEX_FLAG, VERSION])
-        .arg(store.path())
-        .arg(model())
-        .arg(dir.join("warm-version"))
         .env(PACE_OVERRIDE, pace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -88,9 +116,11 @@ fn report(label: &str, chunks: usize, secs: f64) {
 #[ignore = "needs the GGUF; set OVERLOOK_EMBED_MODEL to its path"]
 fn the_indexer_process_embeds_every_pending_chunk() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = seeded_store(dir.path(), 96);
+    let data = data_dir(dir.path());
+    install_model(&data);
+    let store = seeded_store(&data, 96);
 
-    let (events, secs) = run_indexer(&store, dir.path(), "full");
+    let (events, secs) = run_indexer(dir.path(), "full");
     report("indexer at full pace", 96, secs);
 
     assert_eq!(events[0], IndexerEvent::Ready);
@@ -116,7 +146,7 @@ fn the_indexer_process_embeds_every_pending_chunk() {
         []
     );
     assert_eq!(
-        std::fs::read_to_string(dir.path().join("warm-version")).expect("marker"),
+        std::fs::read_to_string(data.warm_marker()).expect("marker"),
         VERSION
     );
 }
@@ -125,8 +155,10 @@ fn the_indexer_process_embeds_every_pending_chunk() {
 #[ignore = "needs the GGUF; set OVERLOOK_EMBED_MODEL to its path"]
 fn the_gentle_pace_still_drains_the_queue() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = seeded_store(dir.path(), 24);
-    let (_, secs) = run_indexer(&store, dir.path(), "gentle");
+    let data = data_dir(dir.path());
+    install_model(&data);
+    let store = seeded_store(&data, 24);
+    let (_, secs) = run_indexer(dir.path(), "gentle");
     report("indexer at gentle pace", 24, secs);
     assert_eq!(store.read(chunk::progress).expect("progress").embedded, 24);
 }
@@ -135,12 +167,11 @@ fn the_gentle_pace_still_drains_the_queue() {
 #[ignore = "needs the GGUF; set OVERLOOK_EMBED_MODEL to its path"]
 fn a_stopped_indexer_exits_cleanly_and_keeps_its_work() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = seeded_store(dir.path(), 400);
-    let mut child = Command::new(APP)
+    let data = data_dir(dir.path());
+    install_model(&data);
+    let store = seeded_store(&data, 400);
+    let mut child = app(dir.path())
         .args([INDEX_FLAG, VERSION])
-        .arg(store.path())
-        .arg(model())
-        .arg(dir.path().join("warm-version"))
         .env(PACE_OVERRIDE, "full")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -161,27 +192,99 @@ fn a_stopped_indexer_exits_cleanly_and_keeps_its_work() {
     assert!(progress.embedded >= 16 && progress.embedded < 400);
 }
 
+/// Runs a child that is expected to refuse, and returns what it said.
+fn refused(command: &mut Command) -> String {
+    let Output { status, stderr, .. } = command.stdin(Stdio::null()).output().expect("run");
+    assert_eq!(status.code(), Some(1));
+    String::from_utf8(stderr).expect("utf-8")
+}
+
 #[test]
-#[ignore = "needs the GGUF; set OVERLOOK_EMBED_MODEL to its path"]
 fn a_child_from_another_version_refuses_to_run() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = seeded_store(dir.path(), 1);
-    let status = Command::new(APP)
-        .args([INDEX_FLAG, "0.0.1"])
-        .arg(store.path())
-        .arg(model())
-        .arg(dir.path().join("warm-version"))
-        .stdout(Stdio::null())
-        .status()
-        .expect("run");
-    assert!(!status.success());
+    let data = data_dir(dir.path());
+    let store = seeded_store(&data, 1);
+    // 0.22.0 also passed paths, and can still be running when its executable is replaced.
+    for extra in [&[][..], &["store.db", "model.gguf", "marker"]] {
+        let error = refused(app(dir.path()).args([INDEX_FLAG, "0.0.1"]).args(extra));
+        assert!(error.contains("different app version"), "{error}");
+    }
     assert_eq!(store.read(chunk::progress).expect("progress").embedded, 0);
+}
+
+#[test]
+fn a_child_accepts_no_paths() {
+    let dir = tempfile::tempdir().expect("dir");
+    data_dir(dir.path());
+    let victim = dir.path().join("chat.db");
+    std::fs::write(&victim, b"someone else's file").expect("victim");
+
+    refused(
+        app(dir.path())
+            .args([INDEX_FLAG, VERSION])
+            .args([&victim; 3]),
+    );
+    refused(app(dir.path()).args([QUERY_FLAG, VERSION]).arg(&victim));
+    assert_eq!(
+        std::fs::read(&victim).expect("victim"),
+        b"someone else's file"
+    );
+}
+
+#[test]
+fn a_child_without_a_valid_store_fails_and_changes_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let data = data_dir(dir.path());
+    refused(app(dir.path()).args([INDEX_FLAG, VERSION]));
+    assert!(!data.store().exists());
+
+    std::fs::write(data.store(), b"not a store").expect("file");
+    refused(app(dir.path()).args([INDEX_FLAG, VERSION]));
+    assert_eq!(std::fs::read(data.store()).expect("file"), b"not a store");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_does_not_follow_links_out_of_the_data_folder() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let data = data_dir(dir.path());
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, b"someone else's file").expect("outside");
+    std::fs::create_dir_all(data.models()).expect("models dir");
+    symlink(&outside, data.store()).expect("store link");
+    symlink(&outside, data.model()).expect("model link");
+
+    let error = refused(app(dir.path()).args([INDEX_FLAG, VERSION]));
+    assert!(error.contains("outside the data folder"), "{error}");
+    let error = refused(app(dir.path()).args([QUERY_FLAG, VERSION]));
+    assert!(error.contains("outside the data folder"), "{error}");
+    assert_eq!(
+        std::fs::read(&outside).expect("outside"),
+        b"someone else's file"
+    );
+}
+
+#[test]
+fn a_replaced_model_is_deleted_instead_of_loaded() {
+    let dir = tempfile::tempdir().expect("dir");
+    let data = data_dir(dir.path());
+    std::fs::create_dir_all(data.models()).expect("models dir");
+    std::fs::write(data.model(), b"not the model").expect("model");
+    let error = refused(app(dir.path()).args([QUERY_FLAG, VERSION]));
+    assert!(error.contains("integrity check"), "{error}");
+    assert!(!data.model().exists());
 }
 
 #[test]
 #[ignore = "needs the GGUF; set OVERLOOK_EMBED_MODEL to its path"]
 fn the_query_helper_answers_cold_then_warm() {
-    let embedder = HelperEmbedder::new(APP, model());
+    let dir = tempfile::tempdir().expect("dir");
+    let data = data_dir(dir.path());
+    install_model(&data);
+    move_home(dir.path());
+    let embedder = HelperEmbedder::new(APP, data.model());
 
     let started = Instant::now();
     let cold = embedder
@@ -214,18 +317,17 @@ fn the_query_helper_answers_cold_then_warm() {
     assert!(same > 0.9999);
 }
 
-/// A supervisor over a seeded store, with the real model linked into its models directory.
+/// A supervisor over a seeded store, with the real model in its models directory.
 #[cfg(unix)]
-fn supervisor(dir: &Path, chunks: usize) -> Supervisor {
-    let models_dir = dir.join("models");
-    std::fs::create_dir_all(&models_dir).expect("models dir");
-    std::os::unix::fs::symlink(model(), model::path(&models_dir, &EMBEDDING_GEMMA))
-        .expect("link model");
+fn supervisor(home: &Path, chunks: usize) -> Supervisor {
+    let data = data_dir(home);
+    install_model(&data);
+    move_home(home);
     Supervisor::new(Config {
-        store: Arc::new(seeded_store(dir, chunks)),
+        store: Arc::new(seeded_store(&data, chunks)),
         executable: APP.into(),
-        warm_marker: models_dir.join("warm-version"),
-        models_dir,
+        warm_marker: data.warm_marker(),
+        models_dir: data.models(),
         model: EMBEDDING_GEMMA,
     })
 }

@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::server;
+
 pub const CLIENT_ID: &str = "imessage-agent";
 
 pub const REVOKED_ERROR: &str = "device token revoked — reconnect to Overlook";
@@ -252,13 +254,9 @@ pub struct CrmClient {
 
 impl CrmClient {
     pub fn new(base_url: &str) -> Result<Self, String> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| e.to_string())?;
         Ok(Self {
-            http,
-            base: base_url.trim_end_matches('/').to_string(),
+            http: server::http_client(Duration::from_secs(30)).map_err(|e| e.to_string())?,
+            base: server::normalize(base_url).map_err(|e| e.to_string())?,
         })
     }
 

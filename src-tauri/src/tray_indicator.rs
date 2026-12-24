@@ -5,8 +5,8 @@ use crate::embed::supervisor::{IndexState, IndexStatus};
 use crate::embed::throttle::PauseReason;
 
 /// Share of the icon's shorter side.
-const RING_OUTER: f32 = 0.36;
-const RING_INNER: f32 = 0.23;
+const RING_OUTER: f32 = 0.5;
+const RING_INNER: f32 = 0.43;
 /// The part of the ring still to do stays visible, so 0% does not look idle.
 const TRACK_ALPHA: f32 = 0.35;
 
@@ -198,7 +198,7 @@ mod tests {
     fn the_ring_fills_clockwise_from_the_top() {
         let quarter = with_ring(&blue(), SIZE, SIZE, 25);
         // Halfway across the band, along a diagonal.
-        let step = SIZE / 5;
+        let step = SIZE / 3;
         let (middle, near, far) = (SIZE / 2, SIZE / 2 - step - 1, SIZE / 2 + step);
         let white = [255, 255, 255, 255];
 
@@ -214,12 +214,12 @@ mod tests {
     #[test]
     fn a_full_ring_has_no_track_left() {
         let full = with_ring(&blue(), SIZE, SIZE, 100);
-        let band = SIZE * 3 / 10;
+        let band = SIZE * 46 / 100;
         for (x, y) in [
             (SIZE / 2 + band, SIZE / 2),
-            (SIZE / 2 - band, SIZE / 2),
+            (SIZE / 2 - band - 1, SIZE / 2),
             (SIZE / 2, SIZE / 2 + band),
-            (SIZE / 2, SIZE / 2 - band),
+            (SIZE / 2, SIZE / 2 - band - 1),
         ] {
             assert_eq!(pixel(&full, x, y), [255, 255, 255, 255]);
         }

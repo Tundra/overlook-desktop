@@ -1,2 +1,2 @@
-/** Off for launch; the server has a matching switch, so turn both on together. */
+/** Shows the Outlook page, which is not released yet. */
 export const outlookEnabled = false;

@@ -2,7 +2,7 @@ import { setTheme } from '@tauri-apps/api/app';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-/** Also read by the inline script in index.html. */
+/** Also read by public/theme.js, which runs before the first paint. */
 const STORAGE_KEY = 'theme';
 
 export function isThemePreference(value: unknown): value is ThemePreference {

@@ -43,7 +43,7 @@ pub struct HelperEmbedder {
 }
 
 impl HelperEmbedder {
-    /// `executable` is this app's own binary; `model` is the verified GGUF, which may not exist yet.
+    /// `executable` is this app's own binary; `model` only tells whether the download is done.
     pub fn new(executable: impl Into<PathBuf>, model: impl Into<PathBuf>) -> Self {
         Self {
             executable: executable.into(),
@@ -56,7 +56,6 @@ impl HelperEmbedder {
         let mut child = Command::new(&self.executable)
             .arg(QUERY_FLAG)
             .arg(APP_VERSION)
-            .arg(&self.model)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

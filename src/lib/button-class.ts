@@ -11,7 +11,6 @@ const sizes = {
   icon: 'size-7 rounded-md',
 } as const;
 
-/** The web app's button styles, with sizes for a denser window. */
 export function buttonClass({
   variant = 'secondary',
   size = 'sm',

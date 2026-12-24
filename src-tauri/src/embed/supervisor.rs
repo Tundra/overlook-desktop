@@ -19,6 +19,7 @@ use super::model::{self, DownloadError, ModelSpec, EMBEDDING_GEMMA};
 use super::query::HelperEmbedder;
 use super::throttle::{Pace, PauseReason, Policy, SlowReason};
 use super::{signals, MODEL_ID};
+use crate::data_dir::DataDir;
 use crate::link::methods::QueryEmbedder;
 use crate::state::StateStore;
 use crate::store::chunk::{self, IndexProgress};
@@ -84,13 +85,6 @@ pub fn current_status(app: &AppHandle) -> IndexStatus {
         .clone()
 }
 
-fn models_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .expect("app data dir unavailable")
-        .join("models")
-}
-
 fn executable() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("overlook"))
 }
@@ -99,24 +93,18 @@ fn executable() -> PathBuf {
 pub fn query_embedder(app: &AppHandle) -> Arc<dyn QueryEmbedder> {
     Arc::new(HelperEmbedder::new(
         executable(),
-        model::path(&models_dir(app), &EMBEDDING_GEMMA),
+        app.state::<DataDir>().model(),
     ))
 }
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
-        let models_dir = models_dir(&app);
-        // Dev and packaged builds share the data dir but are different binaries.
-        let marker = if tauri::is_dev() {
-            "warm-version.dev"
-        } else {
-            "warm-version"
-        };
+        let data = app.state::<DataDir>().inner().clone();
         let mut supervisor = Supervisor::new(Config {
             store: app.state::<Arc<Store>>().inner().clone(),
             executable: executable(),
-            warm_marker: models_dir.join(marker),
-            models_dir,
+            warm_marker: data.warm_marker(),
+            models_dir: data.models(),
             model: EMBEDDING_GEMMA,
         });
         let mut published = None;
@@ -198,7 +186,7 @@ struct Download {
 
 pub struct Config {
     pub store: Arc<Store>,
-    /// This app's own binary, restarted in `--index` mode.
+    /// This app's own binary, restarted in `--index` mode. It finds the files below by itself.
     pub executable: PathBuf,
     pub models_dir: PathBuf,
     /// Holds the app version whose first Metal run is already paid for.
@@ -373,9 +361,6 @@ impl Supervisor {
         command
             .arg(INDEX_FLAG)
             .arg(APP_VERSION)
-            .arg(self.config.store.path())
-            .arg(model::path(&self.config.models_dir, &self.config.model))
-            .arg(&self.config.warm_marker)
             .env(
                 signals::PAUSE_ON_BATTERY,
                 if self.policy.pause_on_battery {
@@ -695,6 +680,16 @@ mod tests {
     const PAUSE_ON_BATTERY: Policy = Policy {
         pause_on_battery: true,
     };
+
+    #[test]
+    fn the_indexer_is_told_no_paths() {
+        let fixture = fixture(1, "http://127.0.0.1:9/model", "", 8);
+        let command = fixture.supervisor.indexer_command();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [INDEX_FLAG, APP_VERSION]
+        );
+    }
 
     #[test]
     fn the_indexer_is_started_with_the_battery_policy() {

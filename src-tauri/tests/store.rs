@@ -597,6 +597,80 @@ fn a_store_reopened_at_the_same_version_keeps_its_data() {
 }
 
 #[test]
+fn opening_an_existing_store_never_creates_or_replaces_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlook.db");
+    assert!(Store::open_existing(&path).is_err());
+    assert!(!path.exists());
+
+    let other = dir.path().join("other.db");
+    Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE message (text TEXT); INSERT INTO message VALUES ('hi');")
+        .unwrap();
+    let text = dir.path().join("notes.txt");
+    std::fs::write(&text, b"not a database, but long enough to look at").unwrap();
+    let older = dir.path().join("older.db");
+    Store::open(&older)
+        .unwrap()
+        .write(|conn| {
+            conn.execute("UPDATE meta SET value = 4 WHERE key = 'schema_version'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    for file in [&other, &text, &older] {
+        let before = std::fs::read(file).unwrap();
+        assert!(Store::open_existing(file).is_err(), "{}", file.display());
+        assert_eq!(std::fs::read(file).unwrap(), before, "{}", file.display());
+    }
+
+    Store::open(&path)
+        .unwrap()
+        .ingest(&chat_db(), &names())
+        .unwrap();
+    let store = Store::open_existing(&path).unwrap();
+    assert_eq!(store.read(query::counts).unwrap().messages, 9);
+    store
+        .write(|conn| {
+            conn.execute("UPDATE meta SET value = value", [])?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_store_and_its_side_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlook.db");
+    let store = Store::open(&path).unwrap();
+    store.ingest(&chat_db(), &names()).unwrap();
+    for name in ["overlook.db", "overlook.db-wal", "overlook.db-shm"] {
+        let mode = std::fs::metadata(dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_store_is_replaced_and_its_target_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlook.db");
+    let target = dir.path().join("target.db");
+    std::fs::write(&target, b"someone else's file").unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    Store::open(&path).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"someone else's file");
+    assert!(!path.is_symlink());
+}
+
+#[test]
 fn directory_lists_newest_activity_first_with_previews() {
     let fixture = ingested();
     let (chats, total) = fixture.directory(DirectoryQuery {

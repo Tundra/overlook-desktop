@@ -87,6 +87,10 @@ The "Restart app" button is hidden under `bun run app`, because restarting would
 
 The app keeps its data in `~/Library/Application Support/com.tundraspace.crm.imessage-agent/`. Development builds use separate files (`agent-state.dev.json`, `overlook.dev.db`, `ai-activity.dev.json`), so they can run next to an installed copy. Only the downloaded search model is shared.
 
+### Content security policy
+
+`tauri.conf.json` limits what the window may load. Under `bun run app` the window loads from Vite, which does not apply it, so check a packaged build after changing it. The hash in `style-src` is the one style element React Aria inserts (`react-aria-pressable-style`); a React Aria update that changes that style needs a new hash.
+
 ### Reading `chat.db`
 
 - `message.text` is often NULL. The text is then in `attributedBody`, decoded in `chatdb/typedstream.rs`.
@@ -118,4 +122,4 @@ Report security problems privately to security@overlook.sh; see [SECURITY.md](SE
 
 Copyright (C) 2026 Tundra Inc.
 
-Licensed under the GNU General Public License, version 3 only. See [LICENSE](LICENSE). The license covers the code, not the Overlook name, logo or icons; see [TRADEMARK.md](TRADEMARK.md).
+Licensed under the GNU General Public License, version 3 only. See [LICENSE](LICENSE). The license covers the code, not the Overlook name, logo or icons; see [TRADEMARK.md](TRADEMARK.md). Code adapted from other projects keeps its own notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

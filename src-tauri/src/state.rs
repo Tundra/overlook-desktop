@@ -1,8 +1,8 @@
 //! Persisted agent state: pairing credentials and sync bookkeeping.
 //!
 //! A plain JSON file under the app data dir. The device token lives here in
-//! plaintext for now — Keychain storage is a planned follow-up, and the file
-//! is only readable by the user's own account.
+//! plaintext for now — Keychain storage is a planned follow-up. File modes keep
+//! other accounts out, but not other programs running as the same user.
 
 use std::collections::HashMap;
 use std::fs;
@@ -11,6 +11,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::private_fs;
+use crate::server;
 use crate::sync::api::AccountInfo;
 
 /// Backfill progress marker meaning "this chat's history is fully uploaded".
@@ -163,16 +165,20 @@ pub fn unpaired(state: &mut AgentState) -> AgentState {
     }
 }
 
-const LEGACY_SERVER_URL: &str = "https://crm.tundraspace.com";
-const SERVER_URL: &str = "https://overlook.sh";
-
-/// Device tokens live in the shared database, so a pairing made on the old
-/// domain stays valid on the new one.
-fn migrate_server_url(mut state: AgentState) -> AgentState {
-    if state.server_url.as_deref() == Some(LEGACY_SERVER_URL) {
-        state.server_url = Some(SERVER_URL.into());
+/// Signs out an install whose stored address is no longer accepted, so its token goes nowhere.
+fn check_server_url(state: &mut AgentState) -> bool {
+    let Some(stored) = state.server_url.as_deref() else {
+        return false;
+    };
+    match server::normalize(stored) {
+        Ok(address) if address == stored => return false,
+        Ok(address) => state.server_url = Some(address),
+        Err(error) => {
+            eprintln!("signed out: {error}");
+            *state = unpaired(state);
+        }
     }
-    state
+    true
 }
 
 /// Returns whether anything changed.
@@ -182,7 +188,7 @@ fn migrate(state: &mut AgentState) -> bool {
         return false;
     }
     if from < 1 {
-        // 0.16's server deleted the old cloud copy, so marks saying "uploaded" are stale.
+        // The cloud copy was reset for 0.16, so marks saying "uploaded" are stale.
         state.backfill.clear();
     }
     if from < 2 {
@@ -207,14 +213,15 @@ impl StateStore {
         let mut state: AgentState = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .map(migrate_server_url)
             .unwrap_or_default();
+        // Before the address check: whether AI visibility was chosen depends on being paired.
         let migrated = migrate(&mut state);
+        let readdressed = check_server_url(&mut state);
         let store = Self {
             path,
             state: Mutex::new(state.clone()),
         };
-        if migrated {
+        if migrated || readdressed {
             store.persist(&state);
         }
         store
@@ -227,23 +234,17 @@ impl StateStore {
     pub fn update<F: FnOnce(&mut AgentState)>(&self, mutate: F) -> AgentState {
         let mut guard = self.state.lock().expect("state lock poisoned");
         mutate(&mut guard);
-        let snapshot = guard.clone();
-        drop(guard);
-        self.persist(&snapshot);
-        snapshot
+        // Written under the lock, so an older snapshot cannot replace a newer one.
+        self.persist(&guard);
+        guard.clone()
     }
 
-    /// Atomic write (temp + rename) so a crash mid-save cannot corrupt state.
     fn persist(&self, state: &AgentState) {
         let Ok(bytes) = serde_json::to_vec_pretty(state) else {
             return;
         };
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        if fs::write(&tmp, bytes).is_ok() {
-            let _ = fs::rename(&tmp, &self.path);
+        if let Err(error) = private_fs::write_atomic(&self.path, &bytes) {
+            eprintln!("could not save the app state: {error}");
         }
     }
 }
@@ -284,6 +285,36 @@ mod tests {
         let state = StateStore::load(path).get();
         assert_eq!(state.server_url.as_deref(), Some("https://overlook.sh"));
         assert_eq!(state.device_token.as_deref(), Some("t"));
+        assert!(state.is_paired());
+    }
+
+    #[test]
+    fn an_address_that_is_no_longer_accepted_signs_out_but_keeps_preferences() {
+        for address in ["http://example.com", "https://user:pass@overlook.sh", "x"] {
+            let (state, raw) = load_json(&format!(
+                r#"{{"serverUrl":"{address}","deviceToken":"t","stateVersion":2,"aiPaused":true}}"#
+            ));
+            assert!(!state.is_paired(), "{address}");
+            assert!(raw["deviceToken"].is_null(), "{address}");
+            assert!(state.ai_paused && state.ai_visibility_chosen, "{address}");
+        }
+        for address in ["https://example.com", "http://localhost:3002"] {
+            let (state, _) =
+                load_json(&format!(r#"{{"serverUrl":"{address}","deviceToken":"t"}}"#));
+            assert!(state.is_paired(), "{address}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_state_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        StateStore::load(path.clone()).update(|s| s.device_token = Some("t".into()));
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
