@@ -4,18 +4,16 @@ import { Button } from 'react-aria-components';
 import { openUrl } from '../../lib/bridge';
 import { buttonClass } from '../../lib/button-class';
 
-const ADDRESS = 'support@overlook.sh';
+const FEEDBACK_URL = 'https://tally.so/r/o9OpBV';
 
 export function SendFeedbackLink({ version }: { version?: string }) {
   const [error, setError] = useState<string>();
 
   async function open() {
-    const subject = version
-      ? `Overlook desktop feedback (${version})`
-      : 'Overlook desktop feedback';
+    const query = version ? `?desktop_version=${encodeURIComponent(version)}` : '';
     setError(undefined);
     try {
-      await openUrl(`mailto:${ADDRESS}?subject=${encodeURIComponent(subject)}`);
+      await openUrl(`${FEEDBACK_URL}${query}`);
     } catch (err) {
       setError(String(err));
     }
@@ -25,7 +23,7 @@ export function SendFeedbackLink({ version }: { version?: string }) {
     <div>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-neutral-700">
-          Feedback <span className="text-neutral-500">{ADDRESS}</span>
+          Feedback <span className="text-neutral-500">Opens a form in your browser</span>
         </p>
         <Button onPress={() => void open()} className={buttonClass()}>
           Send feedback

@@ -50,7 +50,7 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 | `overlook.sh/download/desktop-latest.json`, then `crm.tundraspace.com/download/desktop-latest.json` if the first gives no usable answer | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
-`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen, and an `http://` address there means no TLS. The window's interface is bundled with the app. Links such as the sign-in page open in your browser.
+`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen, and an `http://` address there means no TLS. The window's interface is bundled with the app. Links such as the sign-in page open in your browser. "Send feedback" in Settings opens a form on `tally.so`, with the app version in the link (`src/components/settings/send-feedback-link.tsx`).
 
 There is no analytics or crash reporting code in the app.
 
