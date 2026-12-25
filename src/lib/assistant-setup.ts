@@ -6,7 +6,7 @@ const CONNECTOR_NAME = 'Overlook';
 export const CHATGPT_ADD_URL =
   'https://chatgpt.com/plugins#settings/Connectors?create-connector=true&redirectAfter=%2Fplugins';
 
-/** Google's settings page for custom apps; it has no prefill link. */
+/** Google's page for custom apps; it has no prefill link, and hides the option from some accounts. */
 export const GEMINI_ADD_URL = 'https://gemini.google.com/apps';
 
 function claudeAddUrl(settingsPath: string, mcpUrl: string): string {
@@ -42,7 +42,8 @@ export const CHATGPT_STEPS: readonly string[] = [
 ];
 
 export const GEMINI_STEPS: readonly string[] = [
-  'Under “Custom apps”, paste the address and press Next.',
+  'Press “+ Custom”. Not there? Open Settings, then Connected Apps, and find “Custom apps”.',
+  'Paste the address and press Next.',
   'Follow the steps on screen, then press Approve when Overlook asks.',
   'In a new chat, type @Overlook and your question.',
 ];

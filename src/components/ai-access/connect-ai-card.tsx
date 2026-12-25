@@ -55,7 +55,7 @@ export function ConnectAiCard() {
         <AssistantRow
           name="Gemini"
           icon={<GeminiMark size={18} />}
-          summary="Copies the address and opens Gemini. Paste it there."
+          summary="Copies the address and opens Gemini. Needs a personal account."
           url={mcpUrl && GEMINI_ADD_URL}
           steps={GEMINI_STEPS}
           onOpen={copyAddress}
@@ -66,8 +66,8 @@ export function ConnectAiCard() {
             </div>
           )}
           <p className="mt-3 text-xs text-neutral-500">
-            No “Custom apps”? Google offers it to personal accounts in the US, in English, with
-            History on.
+            Neither there? Google doesn't offer it to work or school accounts, or outside the US. It
+            also needs English, History on, and an age of 18 or over.
           </p>
         </AssistantRow>
         {serverUrl && mcpUrl && <DeveloperCommands serverUrl={serverUrl} mcpUrl={mcpUrl} />}
