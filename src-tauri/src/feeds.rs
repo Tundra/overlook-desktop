@@ -52,6 +52,9 @@ pub fn imessage_stats(
 
 /// The caller passes [`Reconciled::tombstoned`] to [`forget_uploads`].
 pub fn reconcile(store: &Store, rules: &Rules) -> Result<Reconciled, StoreError> {
+    if rules.unsettled {
+        return Ok(Reconciled::default());
+    }
     store.write(|conn| {
         let snapshot = imessage_stats(conn, rules)?;
         feed::reconcile(conn, IMESSAGE_STATS, snapshot)
@@ -172,8 +175,8 @@ pub fn on_tracked_replaced(app: &AppHandle, change: TrackedChange) {
 /// After the tracked set or the hidden list changed. Blocking.
 pub fn refresh(app: &AppHandle) {
     match reconcile_state(&app.state::<StateStore>(), &app.state::<Arc<Store>>()) {
-        Ok(true) => link::notify_changed(app),
-        Ok(false) => {}
+        // Even if nothing moved: the feeds may have been held back until now.
+        Ok(_) => link::notify_changed(app),
         Err(error) => eprintln!("device feeds: {error}"),
     }
 }

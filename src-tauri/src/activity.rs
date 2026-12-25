@@ -87,6 +87,12 @@ impl ActivityLog {
         }
     }
 
+    pub fn clear(&self) -> std::io::Result<()> {
+        let mut entries = self.lock();
+        entries.clear();
+        private_fs::remove(&self.path)
+    }
+
     pub fn newest_first(&self) -> Vec<ActivityEntry> {
         self.lock().iter().rev().cloned().collect()
     }

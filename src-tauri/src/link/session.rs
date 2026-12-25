@@ -127,10 +127,6 @@ impl ReplyError {
 pub trait Handler: Send + Sync + 'static {
     /// Index size for `hello`; `None` leaves it out.
     fn index(&self) -> Option<Counts>;
-    /// Whether this Mac also uploads messages, for `hello`; `None` leaves it out.
-    fn cloud_storage(&self) -> Option<bool> {
-        None
-    }
     /// Brings the feeds up to date. Runs after `hello`, beside requests, so it may wait on the store.
     fn reconcile_feeds(&self) {}
     /// Each feed's position, for `hello` and `changed`; `None` leaves it out.
@@ -156,8 +152,6 @@ struct Hello<'a> {
     capabilities: &'a [&'a str],
     #[serde(skip_serializing_if = "Option::is_none")]
     index: Option<Counts>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cloud_storage: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     feeds: Option<FeedHeads>,
 }
@@ -217,13 +211,11 @@ pub async fn run<H: Handler>(
     tokio::pin!(changed);
 
     // Read-only, so `hello` never waits behind an ingest holding the writer.
-    let (index, cloud_storage, feeds) = {
+    let (index, feeds) = {
         let handler = handler.clone();
-        tokio::task::spawn_blocking(move || {
-            (handler.index(), handler.cloud_storage(), handler.feeds())
-        })
-        .await
-        .unwrap_or_default()
+        tokio::task::spawn_blocking(move || (handler.index(), handler.feeds()))
+            .await
+            .unwrap_or_default()
     };
     let hello = serde_json::json!({
         "method": "hello",
@@ -232,7 +224,6 @@ pub async fn run<H: Handler>(
             protocol_version: PROTOCOL_VERSION,
             capabilities: CAPABILITIES,
             index,
-            cloud_storage,
             feeds: feeds.clone(),
         },
     });

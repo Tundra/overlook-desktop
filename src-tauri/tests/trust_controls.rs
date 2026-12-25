@@ -307,6 +307,7 @@ fn every_method_is_limited_to_added_people_until_the_user_chooses() {
         s.server_url = Some("https://overlook.sh".into());
         s.device_token = Some("t".into());
         s.tracked_handles = vec!["+15551234567".into()];
+        s.tracked_handles_hash = Some("h".into());
     });
     assert_eq!(state.get().ai_visibility, AiVisibility::All, "the default");
 
@@ -464,8 +465,7 @@ async fn the_rate_limit_error_frame_reaches_the_server_and_ping_is_exempt() {
     let fixture = fixture();
     let handler = Arc::new(
         handler(&fixture, Rules::default())
-            .with_rate_limit(TokenBucket::new(1, Duration::from_secs(60)))
-            .with_cloud_storage(|| true),
+            .with_rate_limit(TokenBucket::new(1, Duration::from_secs(60))),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/api/device/link", listener.local_addr().unwrap());
@@ -475,7 +475,6 @@ async fn the_rate_limit_error_frame_reaches_the_server_and_ping_is_exempt() {
         let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
         let hello = next_json(&mut ws).await;
         assert_eq!(hello["method"], "hello");
-        assert_eq!(hello["params"]["cloudStorage"], true);
 
         let first = request(&mut ws, "1", "directory.list").await;
         assert_eq!(first["result"]["total"], 4);

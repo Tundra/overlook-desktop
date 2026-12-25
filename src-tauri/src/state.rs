@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,13 @@ pub struct AgentState {
     pub ai_hidden_chat_guids: Vec<String>,
     /// Marker of the access settings the server last acknowledged; see `sync::access`.
     pub access_acked: Option<String>,
+    /// This Mac just took over the account, so the account's settings win over the ones here.
+    pub access_unknown: bool,
+    /// The user moved the cloud copy switch here since the server last answered, which decides it.
+    pub cloud_storage_picked: bool,
+    /// Moves each time this Mac takes on the account's settings.
+    #[serde(skip)]
+    pub adoptions: u64,
     /// chat_guid -> fingerprint of the chunk manifest the server holds in full; see `sync::chunks`.
     pub chunk_acks: HashMap<String, String>,
     /// Moves whenever acknowledgements are forgotten, so a pass that began earlier saves none.
@@ -206,6 +214,8 @@ fn migrate(state: &mut AgentState) -> bool {
 pub struct StateStore {
     path: PathBuf,
     state: Mutex<AgentState>,
+    /// The app is being uninstalled: saving would create the file again.
+    removed: AtomicBool,
 }
 
 impl StateStore {
@@ -220,6 +230,7 @@ impl StateStore {
         let store = Self {
             path,
             state: Mutex::new(state.clone()),
+            removed: AtomicBool::new(false),
         };
         if migrated || readdressed {
             store.persist(&state);
@@ -239,7 +250,18 @@ impl StateStore {
         guard.clone()
     }
 
+    /// Deletes the file for good: later changes stay in memory.
+    pub fn remove(&self) -> std::io::Result<()> {
+        let _saving = self.state.lock().expect("state lock poisoned");
+        private_fs::remove(&self.path)?;
+        self.removed.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn persist(&self, state: &AgentState) {
+        if self.removed.load(Ordering::Relaxed) {
+            return;
+        }
         let Ok(bytes) = serde_json::to_vec_pretty(state) else {
             return;
         };

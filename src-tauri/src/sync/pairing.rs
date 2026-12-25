@@ -65,7 +65,7 @@ impl PairingSession {
         self.state().attempt == attempt
     }
 
-    /// Unregistering would delete the account's cloud copy, so nothing can cancel after this.
+    /// Registering makes this the account's active Mac, so nothing can cancel after this.
     fn begin_registering(&self, attempt: u64) -> Result<(), String> {
         let mut state = self.state();
         if state.attempt != attempt {
@@ -190,6 +190,9 @@ fn register(
         s.hidden_handles.clear();
         s.removed_chat_guids.clear();
         s.tracked_handles_hash = None;
+        s.access_acked = None;
+        s.access_unknown = true;
+        s.cloud_storage_picked = false;
     });
 
     Ok(())

@@ -1,4 +1,4 @@
-//! The background sync loop. Every pass ingests chat.db into the local store.
+//! The background sync loop. While signed in, every pass ingests chat.db into the local store.
 //! With cloud storage switched on it then uploads to the server endpoints:
 //! heartbeat + message drain + directory fingerprint diff + per-chat backfill.
 
@@ -8,6 +8,7 @@ pub mod chunks;
 pub mod pairing;
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,7 @@ use crate::chatdb::sync_queries::{
 };
 use crate::chatdb::time::iso_from_unix_ms;
 use crate::chatdb::{self, handle};
+use crate::local_data::StoreTurn;
 use crate::people::api::Tracked;
 use crate::people::replace_tracked;
 use crate::rules::{ChatFacts, Rules};
@@ -42,6 +44,8 @@ const MESSAGE_BATCH: u32 = 500;
 const CHAT_BATCH: usize = 200;
 
 pub const SYNC_STATUS_EVENT: &str = "sync-status";
+/// The server's answer changed the cloud copy switch.
+const CLOUD_STORAGE_EVENT: &str = "cloud-storage";
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,11 +66,26 @@ pub struct SyncRuntime {
     pub wake: Notify,
     access_error: Mutex<Option<AccessError>>,
     chunks: Mutex<ChunkCache>,
+    /// The store was replaced, so `chunks` describes the old one.
+    chunks_stale: AtomicBool,
 }
 
 /// Pushes the access settings if they changed, and shows the outcome. Blocking.
 pub fn push_access(app: &AppHandle) -> Result<Pushed, AccessError> {
-    let result = access::push(&app.state::<StateStore>(), &app.state::<Arc<Store>>());
+    let store = app.state::<StateStore>();
+    let before = store.get();
+    let result = access::push(&store, &app.state::<Arc<Store>>());
+    let after = store.get();
+    if after.ai_paused && !before.ai_paused {
+        crate::link::show_ai_paused(app, true);
+    }
+    if after.adoptions != before.adoptions {
+        // The server ignored the feeds of a Mac that had not asked; a new `hello` offers them again.
+        crate::link::reconnect(app);
+    }
+    if after.cloud_storage != before.cloud_storage {
+        let _ = app.emit(CLOUD_STORAGE_EVENT, after.cloud_storage);
+    }
     let runtime = app.state::<SyncRuntime>();
     let mut error = runtime
         .access_error
@@ -126,6 +145,16 @@ pub(crate) fn set_status(app: &AppHandle, mutate: impl FnOnce(&mut SyncStatus)) 
     let snapshot = status.clone();
     drop(status);
     let _ = app.emit(SYNC_STATUS_EVENT, snapshot);
+}
+
+/// The store was replaced, so what the server holds has to be compared again.
+pub fn forget_chunk_uploads(app: &AppHandle) {
+    app.state::<StateStore>()
+        .update(|s| forget_chunk_acks(s, None));
+    // Not cleared here: a running upload holds the cache until it is done.
+    app.state::<SyncRuntime>()
+        .chunks_stale
+        .store(true, Ordering::Relaxed);
 }
 
 /// Wake the loop for an immediate tick (after pairing, or "Refresh").
@@ -200,20 +229,35 @@ struct PendingChat {
 fn tick(app: &AppHandle) -> Result<Option<bool>, String> {
     // Retries a push that failed earlier, whatever the cloud setting and whether paused.
     let _ = push_access(app);
+    if !app.state::<StateStore>().get().is_paired() {
+        return Ok(None);
+    }
     let conn = chatdb::connect().map_err(|e| e.to_string())?;
     let names = addressbook::names();
 
-    let ingested = app
-        .state::<Arc<Store>>()
-        .ingest(&conn, &names)
-        .map_err(|e| e.to_string());
+    let turn = app.state::<StoreTurn>();
+    let ingested = {
+        let _turn = turn.ingest();
+        // Asked again: signing out may have deleted the store since.
+        if !app.state::<StateStore>().get().is_paired() {
+            return Ok(None);
+        }
+        app.state::<Arc<Store>>()
+            .ingest(&conn, &names)
+            .map_err(|e| e.to_string())
+    };
     if matches!(&ingested, Ok(outcome) if outcome.changed()) {
         feeds::refresh(app);
     }
 
     let state = app.state::<StateStore>().get();
     let uploaded = if state.cloud_storage && state.is_paired() {
-        Some(upload(app, &conn, &names, &state)?)
+        let uploaded = upload(app, &conn, &names, &state);
+        if uploaded.is_err() {
+            // The server may have stopped taking uploads; the next pass asks it.
+            app.state::<StateStore>().update(|s| s.access_acked = None);
+        }
+        Some(uploaded?)
     } else {
         None
     };
@@ -346,6 +390,10 @@ fn upload(
             )?;
             sent_heartbeat = true;
             update_required = apply_response(app, &response, &mut tracked_hash);
+            if response.stores_messages == Some(false) {
+                resend_access_soon(app);
+                return Ok(update_required);
+            }
         }
 
         watermark = next_watermark(watermark, &messages);
@@ -386,6 +434,9 @@ fn upload(
         .chunks
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    if runtime.chunks_stale.swap(false, Ordering::Relaxed) {
+        *cache = ChunkCache::default();
+    }
     let pass = chunks::sync(
         &chunks::Client {
             client: &client,
@@ -401,7 +452,10 @@ fn upload(
     match pass {
         Ok(pass) => Ok(update_required || pass.update_required == Some(true)),
         Err(ChunkSyncError::Revoked) => Err(api::REVOKED_ERROR.into()),
-        Err(ChunkSyncError::CloudStorageOff) => Ok(update_required),
+        Err(ChunkSyncError::CloudStorageOff) => {
+            resend_access_soon(app);
+            Ok(update_required)
+        }
         Err(error) => Err(error.to_string()),
     }
 }

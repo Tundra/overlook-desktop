@@ -38,7 +38,7 @@ export function DataPrivacyCard() {
         <p className="mt-1.5 text-xs text-neutral-400">
           Off by default. When on, these messages are uploaded, so your AI can read them while this
           Mac is asleep or off. That includes group chats they are in, with everyone's messages.
-          Turning it off deletes the cloud copy.
+          Turning it off deletes the cloud copy. Signing out or uninstalling keeps it.
         </p>
         <AccessError />
       </div>

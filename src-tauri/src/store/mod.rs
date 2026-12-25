@@ -3,6 +3,7 @@
 //!
 //! Nothing here depends on Tauri, so tests and headless binaries can drive it.
 
+pub mod backup;
 pub mod chunk;
 pub mod feed;
 pub mod ingest;
@@ -10,8 +11,9 @@ pub mod query;
 mod schema;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -26,6 +28,8 @@ use schema::{
 };
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// A first ingest of a large history is the longest thing to wait for.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -39,6 +43,10 @@ pub enum StoreError {
     ChatDb(#[from] ChatDbError),
     #[error("local store: not a store of this app version")]
     NotAStore,
+    #[error("Overlook is still reading your messages. Try again in a minute.")]
+    Busy,
+    #[error("local store: removed")]
+    Sealed,
 }
 
 /// WAL lets the link read from one connection while ingest writes on the other.
@@ -50,6 +58,8 @@ struct Connections {
 pub struct Store {
     path: PathBuf,
     connections: Mutex<Option<Arc<Connections>>>,
+    /// The app is being uninstalled: opening would create the file again.
+    sealed: AtomicBool,
 }
 
 impl Store {
@@ -58,6 +68,7 @@ impl Store {
         Self {
             path: path.into(),
             connections: Mutex::new(None),
+            sealed: AtomicBool::new(false),
         }
     }
 
@@ -115,8 +126,48 @@ impl Store {
         query(&reader)
     }
 
+    /// Runs `change` on the file while nothing in this process has it open; everyone else waits.
+    /// The indexer is another process: stop it first.
+    pub fn while_closed<T>(
+        &self,
+        change: impl FnOnce(&Path) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut slot = lock(&self.connections);
+        if let Some(connections) = slot.take() {
+            let deadline = Instant::now() + CLOSE_TIMEOUT;
+            // Closing late would make SQLite delete the write-ahead log of the file that replaced it.
+            while Arc::strong_count(&connections) > 1 {
+                if Instant::now() > deadline {
+                    *slot = Some(connections);
+                    return Err(StoreError::Busy);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Closing doesn't always do this, and `change` may drop the write-ahead log.
+            let _ =
+                lock(&connections.writer)
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
+        change(&self.path)
+    }
+
+    pub fn delete(&self) -> Result<(), StoreError> {
+        self.while_closed(|path| {
+            remove_files(&backup::incoming(path))?;
+            remove_files(path)
+        })
+    }
+
+    /// While sealed, nothing opens the file.
+    pub fn set_sealed(&self, sealed: bool) {
+        self.sealed.store(sealed, Ordering::Relaxed);
+    }
+
     fn connections(&self) -> Result<Arc<Connections>, StoreError> {
         let mut slot = lock(&self.connections);
+        if self.sealed.load(Ordering::Relaxed) {
+            return Err(StoreError::Sealed);
+        }
         if let Some(connections) = slot.as_ref() {
             return Ok(connections.clone());
         }

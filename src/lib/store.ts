@@ -35,6 +35,7 @@ interface AppStore {
   permissionWasRevoked: boolean;
   updateVersion?: string;
   indexStatus?: IndexStatus;
+  isUninstallOpen: boolean;
   chatDb: ChatDbCache;
   sources: SourcesCache;
   setThemePreference: (preference: ThemePreference) => void;
@@ -43,9 +44,11 @@ interface AppStore {
   setAccount: (account: Account) => void;
   applySyncStatus: (sync: SyncStatus) => void;
   applyAiPaused: (aiPaused: boolean) => void;
+  applyCloudStorage: (cloudStorage: boolean) => void;
   applyPermission: (permission: PermissionStatus) => void;
   setUpdateVersion: (version: string) => void;
   setIndexStatus: (status: IndexStatus) => void;
+  setUninstallOpen: (isOpen: boolean) => void;
   patchChatDb: (patch: Partial<ChatDbCache>) => void;
   patchSources: (patch: Partial<SourcesCache>) => void;
 }
@@ -53,6 +56,7 @@ interface AppStore {
 export const useAppStore = create<AppStore>((set) => ({
   themePreference: loadThemePreference(),
   permissionWasRevoked: false,
+  isUninstallOpen: false,
   chatDb: { conversations: [], messages: [], hasMore: false },
   sources: {},
   setThemePreference: (themePreference) => set({ themePreference }),
@@ -61,6 +65,8 @@ export const useAppStore = create<AppStore>((set) => ({
   setAccount: (account) => set((s) => (s.bridge ? { bridge: { ...s.bridge, account } } : {})),
   applySyncStatus: (sync) => set((s) => (s.bridge ? { bridge: { ...s.bridge, sync } } : {})),
   applyAiPaused: (aiPaused) => set((s) => (s.bridge ? { bridge: { ...s.bridge, aiPaused } } : {})),
+  applyCloudStorage: (cloudStorage) =>
+    set((s) => (s.bridge ? { bridge: { ...s.bridge, cloudStorage } } : {})),
   applyPermission: (permission) =>
     set((s) => ({
       permission,
@@ -72,6 +78,7 @@ export const useAppStore = create<AppStore>((set) => ({
     })),
   setUpdateVersion: (version) => set({ updateVersion: version }),
   setIndexStatus: (indexStatus) => set({ indexStatus }),
+  setUninstallOpen: (isUninstallOpen) => set({ isUninstallOpen }),
   patchChatDb: (patch) => set((s) => ({ chatDb: { ...s.chatDb, ...patch } })),
   patchSources: (patch) => set((s) => ({ sources: { ...s.sources, ...patch } })),
 }));

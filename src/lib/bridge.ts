@@ -8,6 +8,8 @@ const ACCOUNT_EVENT = 'account-changed';
 const INDEX_STATUS_EVENT = 'index-status';
 const AI_ACTIVITY_EVENT = 'ai-activity';
 const AI_PAUSED_EVENT = 'ai-paused';
+const CLOUD_STORAGE_EVENT = 'cloud-storage';
+const UNINSTALL_REQUESTED_EVENT = 'uninstall-requested';
 
 export interface SyncStatus {
   state: 'idle' | 'syncing' | 'error' | 'unpaired' | '';
@@ -76,6 +78,8 @@ export interface IndexStatus {
 export interface Capabilities {
   os: 'macos' | 'windows' | 'linux';
   imessage: boolean;
+  /** False in dev builds, which have no app to remove. */
+  uninstall: boolean;
 }
 
 // The server's response shape for `GET /api/device/sources`.
@@ -141,8 +145,52 @@ export function cancelPairing(): Promise<boolean> {
   return invoke<boolean>('pairing_cancel');
 }
 
-export function unpair(): Promise<BridgeStatus> {
-  return invoke<BridgeStatus>('unpair');
+/** What the app keeps on this Mac. Mirrors `LocalDataStatus` in `src-tauri`. */
+export interface LocalDataStatus {
+  /** `null` when the database is there but can't be read. */
+  messages: number | null;
+  /** Search passages, which take most of the time to rebuild. */
+  passages: number;
+  databaseBytes: number;
+  modelBytes: number;
+}
+
+export interface LocalDataRemoval {
+  deleteDatabase: boolean;
+  deleteModel: boolean;
+}
+
+export function getLocalDataStatus(): Promise<LocalDataStatus> {
+  return invoke<LocalDataStatus>('local_data_status');
+}
+
+/** Asks where to save. Resolves to the file's name, or `undefined` when cancelled. */
+export function backUpData(): Promise<string | undefined> {
+  return invoke<string | null>('back_up_data').then((name) => name ?? undefined);
+}
+
+/** Asks for a backup file. False when cancelled. */
+export function restoreData(): Promise<boolean> {
+  return invoke<boolean>('restore_data');
+}
+
+export function signOut(removal: LocalDataRemoval): Promise<void> {
+  return invoke('sign_out', { ...removal });
+}
+
+/** Quits the app when done, so it only settles by rejecting. */
+export function uninstallApp(removal: LocalDataRemoval): Promise<void> {
+  return invoke('uninstall', { ...removal });
+}
+
+/** Fires when the user picks "Uninstall Overlook…" in the menu bar. */
+export function onUninstallRequested(handler: () => void): Promise<UnlistenFn> {
+  return listen(UNINSTALL_REQUESTED_EVENT, () => handler());
+}
+
+/** Fires when the account's own setting, or a delete on the web, moved the cloud copy switch. */
+export function onCloudStorage(handler: (enabled: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>(CLOUD_STORAGE_EVENT, (event) => handler(event.payload));
 }
 
 export function setCloudStorage(enabled: boolean): Promise<BridgeStatus> {

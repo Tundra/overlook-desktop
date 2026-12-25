@@ -21,6 +21,8 @@ An Apple silicon Mac. The minimum macOS version in `src-tauri/tauri.conf.json` i
 
 Download the app from [overlook.sh](https://overlook.sh), move it to Applications, and open it. The app walks you through granting Full Disk Access. It updates itself.
 
+To remove it, choose "Uninstall Overlook…" in Settings or the menu bar. It asks whether to delete your message database and the search model as well. Dragging the app to the Trash leaves both on your Mac.
+
 ## Build from source
 
 You need [Bun](https://bun.sh), [Rust](https://rustup.rs), CMake and the Xcode Command Line Tools. The first build compiles llama.cpp and takes several minutes.

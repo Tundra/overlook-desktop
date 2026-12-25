@@ -6,6 +6,7 @@ import { AppearanceCard } from '../components/settings/appearance-card';
 import { DataPrivacyCard } from '../components/settings/data-privacy-card';
 import { GeneralCard } from '../components/settings/general-card';
 import { ImessageCard } from '../components/settings/imessage-card';
+import { LocalDataCard } from '../components/settings/local-data-card';
 import { SearchIndexCard } from '../components/settings/search-index-card';
 import { PageHeader } from '../components/shell/page-header';
 
@@ -23,6 +24,7 @@ function SettingsPage() {
           <DataPrivacyCard />
           <ImessageCard />
           <SearchIndexCard />
+          <LocalDataCard />
         </div>
       </div>
     </div>

@@ -23,7 +23,7 @@ This describes the code in this repository. Each claim names the file it comes f
 
 - From Messages it reads message text, dates, senders, chats, participants, and the name and type of attachments. It does not open attachment files (`chatdb/sync_queries.rs`, `chatdb/queries.rs`).
 - SQLite itself may update the `chat.db-shm` coordination file, as any reader of a live database can.
-- Indexing starts as soon as Full Disk Access is granted, **before you sign in**. Nothing is sent until you do (`sync/mod.rs`, `tick`).
+- Messages are read into the index only while you are signed in (`sync/mod.rs`, `tick`).
 - `CHAT_DB_PATH` makes the app read another database instead. It is meant for development.
 
 ## What it stores on your Mac
@@ -40,7 +40,9 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 - **These files are not encrypted by the app.** That includes the device token, which is plain text in `agent-state.json`. They are protected by your macOS account and by FileVault if you use it.
 - The folder and the files in it are readable only by your macOS account; the app tightens older files when it starts (`data_dir.rs`, `private_fs.rs`). **Other programs running under your account can still read this copy, and macOS Full Disk Access protection does not cover it.**
 - **Deleted and edited messages can remain in `overlook.db`.** Edits, unsends and single deletions made after a message was indexed are not picked up (`store/ingest.rs`).
-- Signing out removes the device token, account and list of added people from this Mac, and unregisters it with the server (see "HTTP requests"). It leaves `overlook.db`, the activity log, the model, and your pause, visibility and hidden-chat settings (`state.rs`, `unpaired`). To remove everything, quit the app and delete the folder.
+- Signing out removes the device token, account and list of added people from this Mac, and unregisters it with the server (see "HTTP requests"). It asks whether to delete `overlook.db` (with the activity log) and the model too. What you do not tick stays, and so do your pause, visibility and hidden-chat settings (`local_data.rs`; `state.rs`, `unpaired`).
+- "Uninstall Overlook…", in Settings and the menu bar, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
+- "Back up…" writes a copy of `overlook.db` to a file you choose. **The backup is not encrypted.** It holds your messages, and no token or settings. "Restore…" checks that the file was made from this Mac's Messages history before it replaces `overlook.db` (`store/backup.rs`).
 - After you first sign in, the app adds a login item so it starts with your Mac. You can turn that off in Settings (`autostart.rs`).
 
 ## Where it connects
@@ -65,7 +67,7 @@ After sign-in the app opens a WebSocket to `/api/device/link` and sends the devi
 
 ### What the app sends on its own
 
-- `hello`, on every connection: app and protocol version, supported methods, whether the cloud copy is on, feed positions, and **totals for the whole Mac**: how many chats, messages, search passages and embedded passages it has.
+- `hello`, on every connection: app and protocol version, supported methods, feed positions, and **totals for the whole Mac**: how many chats, messages, search passages and embedded passages it has.
 - `changed`: the new feed position, when the feed described below has changed.
 
 ### What the server can ask
@@ -86,7 +88,7 @@ Search queries are turned into vectors on your Mac (`embed/query.rs`).
 
 ### Chat facts for people you added
 
-The server keeps a list it calls `imessage.stats` up to date through `feed.changes`. It covers every chat that includes someone you added, groups too, unless you removed that chat (`feeds.rs`). Each item has the chat's identifiers and handle, contact name, group name, number of participants, message count, last message time, whether you sent the last message, and whether you hid the chat from AI.
+The server keeps a list it calls `imessage.stats` up to date through `feed.changes`. It covers every chat that includes someone you added, groups too, unless you removed that chat (`feeds.rs`). It waits until this Mac knows who you added and the account's settings. Each item has the chat's identifiers and handle, contact name, group name, number of participants, message count, last message time, whether you sent the last message, and whether you hid the chat from AI.
 
 It has no message text or preview. With the cloud copy off, group members you have not added are left out. **With it on, every member's handle and contact name is included.**
 
@@ -102,11 +104,11 @@ All of these go to your Overlook server. After pairing they carry the device tok
 | `POST /api/auth/device/token` | Every few seconds until you approve in the browser | The device code and client name |
 | `POST /api/device/register` | Once you approve | **Your Mac's hostname** and the app version, with a session token that is not saved to disk and is not used again |
 | `GET /api/device/me` | At sign-in, and at launch if the account is not saved | Nothing more. Returns your name and email |
-| `POST /api/device/access` | At launch, on every connection, and when a setting changes | Whether the cloud copy and pause are on, and the identifiers of hidden chats that include someone you added |
+| `POST /api/device/access` | At launch, on every connection, and when a setting changes | Whether the cloud copy and pause are on, and the identifiers of hidden chats that include someone you added. After you sign in, or when this Mac takes over from another one, it first sends a request without any settings and takes on the account's: its cloud copy switch, and any pause or hidden chats |
 | `POST /api/device/people/add` | You add someone | That chat's identifiers, handle, contact name, chat name, participants and their names, last message time and message count |
 | `POST /api/device/people/hide` | You hide or show someone you added | Their handle, and hidden or not |
 | `GET /api/imessage/tracked-handles` | After either of those, or when the hash from `server.info` differs, at most once a minute | Nothing more. Returns the people you added and hid, and the chats stored or removed |
-| `POST /api/device/unregister` | You sign out | Nothing more. It removes this Mac from your account. **If this is your account's active Mac, the server then deletes the account's cloud copy.** It is tried once: if the Mac is offline, the server is not told and deletes nothing |
+| `POST /api/device/unregister` | You sign out or uninstall from the app | Nothing more. It removes this Mac from your account. The cloud copy, if you have one, stays. It is tried once: if the Mac is offline, the server is not told |
 | `GET /api/device/sources` | Not used in this version; the page that calls it is switched off (`src/lib/features.ts`) | Nothing more |
 
 ### Only while the cloud copy is on
@@ -119,7 +121,7 @@ The app checks for new messages about every 30 seconds and uploads chats that in
 | `POST /api/imessage/chunks/manifest` | The keys of each chat's search passages, and whether each has a vector |
 | `POST /api/imessage/chunks/upload` | The passages the server asks for: **transcript text**, its vector, time span, and first and last message identifiers |
 
-Attachment files are never uploaded. Turning the cloud copy off stops uploads and tells the server through `/api/device/access`, which the app retries until it is accepted (`sync/access.rs`). Deleting the stored copy is the server's job.
+Attachment files are never uploaded. Turning the cloud copy off stops uploads and tells the server through `/api/device/access`, which the app retries until it is accepted (`sync/access.rs`). Deleting the stored copy is the server's job. You can also delete it on the website; the server's answers then turn the switch off here.
 
 ## Controls enforced on your Mac
 
@@ -132,7 +134,7 @@ Attachment files are never uploaded. Turning the cloud copy off stops uploads an
 ### What these controls cannot do
 
 - The Mac cannot tell who is behind a request. Your AI assistant and the Overlook web app use the same methods, so the controls and the log cover both.
-- **The list of people you added comes from the server**, and so does the list of added people you hid. A server that changed them could widen "only people you added", the chat facts, and the cloud copy if it is on. Changes to who is added show up in Recent AI access as counts. Pause, the visibility setting, whether the cloud copy is on, and chats hidden one by one are kept on your Mac.
+- **The list of people you added comes from the server**, and so does the list of added people you hid. A server that changed them could widen "only people you added", the chat facts, and the cloud copy if it is on. Changes to who is added show up in Recent AI access as counts. Pause, the visibility setting, whether the cloud copy is on, and chats hidden one by one are kept on your Mac. When this Mac takes over an account, the server's answer can turn the cloud copy on, as it was for the account.
 - Once an answer leaves your Mac, this app no longer controls it.
 
 ## The search model

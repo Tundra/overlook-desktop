@@ -10,7 +10,7 @@ use tauri::{App, AppHandle, Manager, Wry};
 
 use crate::embed::supervisor::IndexStatus;
 use crate::state::StateStore;
-use crate::{link, sync, tray_indicator, updates};
+use crate::{link, sync, tray_indicator, uninstall, updates};
 
 const TRAY_ID: &str = "main";
 /// Larger than the menu bar needs, so the ring stays sharp on a Retina display.
@@ -118,6 +118,9 @@ pub fn init(app: &App) -> tauri::Result<()> {
             &ai_pause_item,
             &MenuItemBuilder::with_id("update", "Check for Updates").build(app)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("uninstall", "Uninstall Overlook…")
+                .enabled(uninstall::available())
+                .build(app)?,
             &MenuItemBuilder::with_id("quit", "Quit & Stop Syncing").build(app)?,
         ])
         .build()?;
@@ -146,6 +149,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
                 link::set_ai_paused(app, !paused);
             }
             "update" => updates::check_now(app.clone()),
+            "uninstall" => uninstall::request(app),
             "quit" => app.exit(0),
             _ => {}
         })

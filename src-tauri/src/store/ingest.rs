@@ -67,7 +67,7 @@ pub fn run(
 }
 
 /// The ROWID high-water mark. Unlike `MAX(ROWID)` it never drops when the newest message is deleted.
-fn message_sequence(chat_db: &Connection) -> Option<i64> {
+pub(super) fn message_sequence(chat_db: &Connection) -> Option<i64> {
     chat_db
         .query_row(
             "SELECT seq FROM sqlite_sequence WHERE name = 'message'",

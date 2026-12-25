@@ -68,6 +68,11 @@ impl DataDir {
         Ok(())
     }
 
+    /// Another build's files keep the folder.
+    pub fn remove_if_empty(&self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+
     /// The real path of an existing file, refused if a link takes it out of this folder.
     pub fn confine(&self, path: &Path) -> Result<PathBuf, String> {
         let real = |path: &Path| {

@@ -61,6 +61,11 @@ pub fn repair_stale_launch_agent(app: &AppHandle) {
     }
 }
 
+/// For uninstalling. Does not count as the user declining it.
+pub fn remove(app: &AppHandle) {
+    let _ = app.autolaunch().disable();
+}
+
 #[tauri::command]
 pub fn autostart_status(app: AppHandle) -> Option<bool> {
     if !available() {

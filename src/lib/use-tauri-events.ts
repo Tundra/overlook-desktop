@@ -8,8 +8,10 @@ import {
   getIndexStatus,
   onAccountChange,
   onAiPaused,
+  onCloudStorage,
   onIndexStatus,
   onSyncStatus,
+  onUninstallRequested,
   onUpdateReady,
 } from './bridge';
 import { useAppStore } from './store';
@@ -41,6 +43,8 @@ export function useTauriEvents() {
     window.addEventListener('focus', refreshBridge);
     void onSyncStatus((sync) => useAppStore.getState().applySyncStatus(sync)).then(track);
     void onAiPaused((paused) => useAppStore.getState().applyAiPaused(paused)).then(track);
+    void onCloudStorage((on) => useAppStore.getState().applyCloudStorage(on)).then(track);
+    void onUninstallRequested(() => useAppStore.getState().setUninstallOpen(true)).then(track);
     void onAccountChange((account) => useAppStore.getState().setAccount(account)).then(track);
     void onUpdateReady((version) => useAppStore.getState().setUpdateVersion(version)).then(track);
 

@@ -26,6 +26,9 @@ pub struct Rules {
     pub hidden_handles: HashSet<String>,
     pub hidden_chats: HashSet<String>,
     pub removed_chats: HashSet<String>,
+    /// This Mac doesn't know yet who is added, or the account's settings. The feeds must wait: to the
+    /// server, a chat missing from them is one the user removed.
+    pub unsettled: bool,
 }
 
 /// The part of a chat the rules look at.
@@ -125,6 +128,7 @@ impl Rules {
             hidden_handles: normalized(&state.hidden_handles),
             hidden_chats: set(&state.ai_hidden_chat_guids),
             removed_chats: set(&state.removed_chat_guids),
+            unsettled: state.access_unknown || state.tracked_handles_hash.is_none(),
         }
     }
 

@@ -52,7 +52,6 @@ pub struct StoreHandler {
     on_access: Box<dyn Fn(ActivityEntry) + Send + Sync>,
     limiter: TokenBucket,
     sync_limiter: TokenBucket,
-    cloud_storage: Box<dyn Fn() -> Option<bool> + Send + Sync>,
     on_tracked_hash: Box<dyn Fn(String) + Send + Sync>,
     on_tombstoned: Box<dyn Fn(Vec<String>) + Send + Sync>,
 }
@@ -73,7 +72,6 @@ impl StoreHandler {
             on_access: Box::new(|_| {}),
             limiter: TokenBucket::per_minute(REQUESTS_PER_MINUTE),
             sync_limiter: TokenBucket::per_minute(SYNC_PER_MINUTE),
-            cloud_storage: Box::new(|| None),
             on_tracked_hash: Box::new(|_| {}),
             on_tombstoned: Box::new(|_| {}),
         }
@@ -122,16 +120,6 @@ impl StoreHandler {
         on_tombstoned: impl Fn(Vec<String>) + Send + Sync + 'static,
     ) -> Self {
         self.on_tombstoned = Box::new(on_tombstoned);
-        self
-    }
-
-    /// Read at each `hello`, so the server knows whether to keep a cloud copy.
-    #[must_use]
-    pub fn with_cloud_storage(
-        mut self,
-        enabled: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Self {
-        self.cloud_storage = Box::new(move || Some(enabled()));
         self
     }
 
@@ -296,10 +284,6 @@ impl Handler for StoreHandler {
         self.store.read(query::counts).ok()
     }
 
-    fn cloud_storage(&self) -> Option<bool> {
-        (self.cloud_storage)()
-    }
-
     fn reconcile_feeds(&self) {
         match feeds::reconcile(&self.store, &(self.rules)()) {
             Ok(reconciled) => (self.on_tombstoned)(reconciled.tombstoned),
@@ -308,6 +292,9 @@ impl Handler for StoreHandler {
     }
 
     fn feeds(&self) -> Option<FeedHeads> {
+        if (self.rules)().unsettled {
+            return None;
+        }
         feeds::heads(&self.store)
             .map_err(|error| eprintln!("device feeds: {error}"))
             .ok()
@@ -333,6 +320,9 @@ impl Handler for StoreHandler {
             "grep" => (self.grep(params)?, "matches"),
             "retrieve" => (self.retrieve(params)?, "candidates"),
             // background sync of metadata for added people, not a read of messages
+            "feed.changes" if (self.rules)().unsettled => {
+                return Err(ReplyError::internal("the feeds are not ready yet"));
+            }
             "feed.changes" => return self.feed_changes(params),
             _ => return Err(ReplyError::unknown_method(method)),
         };

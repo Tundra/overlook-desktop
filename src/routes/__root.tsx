@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 
 import { AiVisibilityOnboarding } from '../components/ai-access/ai-visibility-onboarding';
 import { SignInScreen } from '../components/auth/sign-in-screen';
+import { UninstallDialog } from '../components/settings/uninstall-dialog';
 import { Sidebar } from '../components/shell/sidebar';
 import { TitleBar } from '../components/shell/title-bar';
 import { UpdateBanner } from '../components/update-banner';
@@ -14,11 +15,21 @@ export const Route = createRootRoute({ component: RootLayout });
 
 function RootLayout() {
   useTauriEvents();
-  const bridge = useAppStore((s) => s.bridge);
-  const capabilities = useAppStore((s) => s.capabilities);
   const themePreference = useAppStore((s) => s.themePreference);
 
   useEffect(() => followTheme(themePreference), [themePreference]);
+
+  return (
+    <>
+      <Screen />
+      <UninstallDialog />
+    </>
+  );
+}
+
+function Screen() {
+  const bridge = useAppStore((s) => s.bridge);
+  const capabilities = useAppStore((s) => s.capabilities);
 
   if (!bridge) return null;
   if (!bridge.paired || bridge.sync.revoked) return <SignInScreen />;

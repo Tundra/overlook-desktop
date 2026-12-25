@@ -13,7 +13,7 @@ use crm_desktop_lib::link::methods::StoreHandler;
 use crm_desktop_lib::link::session::{self, Handler, Signals, Timing};
 use crm_desktop_lib::people::TrackedChange;
 use crm_desktop_lib::rules::Rules;
-use crm_desktop_lib::state::{StateStore, BACKFILL_DONE};
+use crm_desktop_lib::state::{AgentState, StateStore, BACKFILL_DONE};
 use crm_desktop_lib::store::feed::{self, FeedPage};
 use crm_desktop_lib::store::Store;
 use futures_util::{SinkExt, StreamExt};
@@ -773,6 +773,7 @@ fn a_server_change_to_the_tracked_set_is_counted_for_the_activity_log() {
 async fn hello_goes_out_while_an_ingest_holds_the_store() {
     let (store, dir) = chat_store();
     let state = Arc::new(StateStore::load(dir.path().join("state.json")));
+    state.update(|s| s.tracked_handles_hash = Some("h".into()));
     state.update(|s| s.tracked_handles = vec!["+15551234567".into()]);
     let access_state = state.clone();
     let handler = Arc::new(
@@ -845,4 +846,45 @@ async fn hello_goes_out_while_an_ingest_holds_the_store() {
     let ((), end) = tokio::join!(server, client);
     end.expect("session");
     writer.join().unwrap();
+}
+
+#[test]
+fn signing_in_again_removes_nothing_before_the_added_people_are_known() {
+    let (store, dir) = chat_store();
+    let state = paired_state(&dir, "http://127.0.0.1:9");
+    let added = |s: &mut AgentState| {
+        s.tracked_handles = vec!["+15551234567".into()];
+        s.tracked_handles_hash = Some("h".into());
+    };
+    state.update(added);
+    feeds::reconcile_state(&state, &store).unwrap();
+    let before = stats_log(&store);
+    assert!(before.iter().any(|(_, _, removed)| !removed));
+
+    // As `sync::pairing` leaves it.
+    state.update(|s| {
+        s.tracked_handles.clear();
+        s.tracked_handles_hash = None;
+        s.access_unknown = true;
+    });
+    let handler = {
+        let state = state.clone();
+        StoreHandler::new(store.clone(), "0.24.0", |_| {})
+            .with_rules(move || Rules::from_state(&state.get()))
+            .with_tombstoned(|keys| assert_eq!(keys, Vec::<String>::new()))
+    };
+    for settle in [|_: &mut AgentState| {}, added] {
+        state.update(settle);
+        handler.reconcile_feeds();
+        assert!(!feeds::reconcile_state(&state, &store).unwrap());
+        assert_eq!(stats_log(&store), before);
+        assert!(handler.feeds().is_none());
+        let pulled = handler.call("feed.changes", json!({"feed": IMESSAGE_STATS, "since": 0}));
+        assert!(pulled.is_err());
+    }
+
+    state.update(|s| s.access_unknown = false);
+    handler.reconcile_feeds();
+    assert_eq!(stats_log(&store), before);
+    assert!(handler.feeds().is_some());
 }

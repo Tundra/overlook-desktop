@@ -6,6 +6,7 @@ pub mod data_dir;
 pub mod embed;
 pub mod feeds;
 pub mod link;
+pub mod local_data;
 pub mod people;
 pub mod permissions;
 pub mod platform;
@@ -17,6 +18,7 @@ pub mod store;
 pub mod sync;
 pub mod tray;
 pub mod tray_indicator;
+pub mod uninstall;
 pub mod updates;
 
 use std::sync::Arc;
@@ -63,6 +65,8 @@ const IMESSAGE_UNSUPPORTED: &str = "iMessage is only available on macOS";
 struct Capabilities {
     os: &'static str,
     imessage: bool,
+    /// False in dev builds, which have no app to remove.
+    uninstall: bool,
 }
 
 #[tauri::command]
@@ -76,6 +80,7 @@ fn capabilities() -> Capabilities {
             "linux"
         },
         imessage: cfg!(target_os = "macos"),
+        uninstall: uninstall::available(),
     }
 }
 
@@ -234,15 +239,19 @@ async fn pairing_start(app: AppHandle, server_url: String) -> CommandResult<Pair
 #[tauri::command]
 async fn pairing_wait(app: AppHandle) -> CommandResult<BridgeStatus> {
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || sync::pairing::wait(&handle))
-        .await
-        .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        sync::pairing::wait(&handle)?;
+        // Before the window shows its switches: the account's settings replace the ones here.
+        let _ = sync::push_access(&handle);
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     autostart::enable_after_pairing(&app);
     sync::set_status(&app, |s| {
         s.revoked = false;
         s.error = None;
     });
-    sync::push_access_soon(&app);
     sync::request_sync(&app);
     link::reconnect(&app);
     Ok(bridge_status_snapshot(&app))
@@ -251,26 +260,6 @@ async fn pairing_wait(app: AppHandle) -> CommandResult<BridgeStatus> {
 #[tauri::command]
 fn pairing_cancel(app: AppHandle) -> bool {
     app.state::<PairingSession>().cancel()
-}
-
-#[tauri::command]
-fn unpair(app: AppHandle) -> BridgeStatus {
-    let state = app.state::<StateStore>().get();
-    app.state::<StateStore>()
-        .update(|s| *s = state::unpaired(s));
-
-    // Best-effort server-side revoke so the server doesn't accumulate stale devices.
-    if let (Some(server_url), Some(token)) = (state.server_url, state.device_token) {
-        std::thread::spawn(move || {
-            if let Ok(client) = sync::api::CrmClient::new(&server_url) {
-                let _ = client.unregister(&token);
-            }
-        });
-    }
-
-    sync::request_sync(&app);
-    link::reconnect(&app);
-    bridge_status_snapshot(&app)
 }
 
 #[tauri::command]
@@ -462,6 +451,7 @@ pub fn run() {
             app.manage(Arc::new(store::Store::new(data.store())));
             app.manage(ActivityLog::load(data.activity()));
             app.manage(data);
+            app.manage(local_data::StoreTurn::default());
             app.manage(PairingSession::default());
             app.manage(sync::SyncRuntime::default());
             app.manage(link::LinkRuntime::default());
@@ -510,7 +500,11 @@ pub fn run() {
             pairing_start,
             pairing_wait,
             pairing_cancel,
-            unpair,
+            local_data::sign_out,
+            local_data::local_data_status,
+            local_data::back_up_data,
+            local_data::restore_data,
+            uninstall::uninstall,
             sync_now,
             index_status,
             set_cloud_storage,

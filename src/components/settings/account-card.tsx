@@ -1,23 +1,14 @@
 import { useState } from 'react';
 import { Button } from 'react-aria-components';
 
-import { unpair } from '../../lib/bridge';
 import { buttonClass } from '../../lib/button-class';
 import { useAppStore } from '../../lib/store';
 import { DetailRow } from './detail-row';
+import { SignOutDialog } from './sign-out-dialog';
 
 export function AccountCard() {
   const bridge = useAppStore((s) => s.bridge);
-  const [signingOut, setSigningOut] = useState(false);
-
-  async function signOut() {
-    setSigningOut(true);
-    try {
-      useAppStore.getState().setBridge(await unpair());
-    } finally {
-      setSigningOut(false);
-    }
-  }
+  const [isConfirming, setIsConfirming] = useState(false);
 
   return (
     <div className="rounded-xl border border-neutral-200 bg-white p-4">
@@ -34,14 +25,14 @@ export function AccountCard() {
         </div>
         <div className="border-t border-neutral-100 pt-3">
           <Button
-            onPress={() => void signOut()}
-            isDisabled={signingOut}
+            onPress={() => setIsConfirming(true)}
             className={buttonClass({ className: 'hover:text-red-600' })}
           >
-            {signingOut ? 'Signing out…' : 'Sign out'}
+            Sign out…
           </Button>
         </div>
       </div>
+      <SignOutDialog isOpen={isConfirming} onOpenChange={setIsConfirming} />
     </div>
   );
 }

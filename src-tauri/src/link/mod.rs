@@ -80,6 +80,11 @@ pub fn reconnect(app: &AppHandle) {
 /// Pausing drops the session and keeps the link down until resumed.
 pub fn set_ai_paused(app: &AppHandle, paused: bool) {
     app.state::<StateStore>().update(|s| s.ai_paused = paused);
+    show_ai_paused(app, paused);
+}
+
+/// After the setting has changed, by the user or by what the server held for the account.
+pub fn show_ai_paused(app: &AppHandle, paused: bool) {
     crate::tray::show_ai_paused(app, paused);
     let _ = app.emit(AI_PAUSED_EVENT, paused);
     reconnect(app);
@@ -112,7 +117,6 @@ pub fn start(app: AppHandle) {
         let status_app = app.clone();
         let access_app = app.clone();
         let activity_app = app.clone();
-        let cloud_app = app.clone();
         let tracked_app = app.clone();
         let tombstone_app = app.clone();
         let handler = Arc::new(
@@ -123,7 +127,6 @@ pub fn start(app: AppHandle) {
             )
             .with_embedder(embed::supervisor::query_embedder(&app))
             .with_rules(move || Rules::from_state(&access_app.state::<StateStore>().get()))
-            .with_cloud_storage(move || cloud_app.state::<StateStore>().get().cloud_storage)
             .with_tracked_hash(move |hash| feeds::on_tracked_hash(&tracked_app, hash))
             .with_tombstoned(move |keys| {
                 feeds::forget_uploads(&tombstone_app.state::<StateStore>(), &keys);

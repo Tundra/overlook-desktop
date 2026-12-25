@@ -75,6 +75,7 @@ fn mock_server(responses: Vec<(&'static str, &'static str)>) -> (String, mpsc::R
 }
 
 const OK: (&str, &str) = ("200 OK", r#"{"storesMessages":true,"aiPaused":false}"#);
+const COPY_OFF: (&str, &str) = ("200 OK", r#"{"storesMessages":false,"aiPaused":false}"#);
 
 /// Ada and Bob direct, the book club and the ski trip as groups.
 fn chat_store() -> (Store, TempDir) {
@@ -114,6 +115,7 @@ fn paired(server_url: &str) -> (StateStore, TempDir) {
         s.device_token = Some("dev_test".into());
         s.tracked_handles = vec!["+15551234567".into()];
         s.tracked_chat_guids = vec![BOOK_CLUB.into(), GONE.into()];
+        s.tracked_handles_hash = Some("hash".into());
     });
     (state, dir)
 }
@@ -136,8 +138,8 @@ fn only_hidden_chats_that_are_added_reach_the_server() {
     assert_eq!(request.token.as_deref(), Some("dev_test"));
     assert_eq!(
         request.body,
-        json!({"cloudStorage": false, "aiPaused": true, "hiddenChatGuids": [BOOK_CLUB, ADA]}),
-        "Bob and the ski trip are not added, and a chat no longer on this Mac cannot be resolved"
+        json!({"asksFirst": true, "cloudStorage": false, "aiPaused": true, "hiddenChatGuids": [BOOK_CLUB, GONE, ADA]}),
+        "Bob and the ski trip are not added; the server has a conversation for one this Mac lacks"
     );
 }
 
@@ -284,4 +286,169 @@ fn pairing_again_pushes_again() {
     });
     assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
     assert_eq!(seen.try_iter().count(), 2);
+}
+
+fn question() -> Value {
+    json!({"asksFirst": true})
+}
+
+/// As `sync::pairing` leaves it: signed in, without knowing yet who is added.
+fn just_paired(server_url: &str) -> (StateStore, TempDir) {
+    let (state, dir) = paired(server_url);
+    state.update(|s| {
+        s.tracked_handles.clear();
+        s.tracked_chat_guids.clear();
+        s.tracked_handles_hash = None;
+        s.access_unknown = true;
+    });
+    (state, dir)
+}
+
+#[test]
+fn a_mac_that_takes_over_asks_first_and_keeps_the_cloud_copy() {
+    let (store, _chats) = chat_store();
+    let account = format!(
+        r#"{{"storesMessages":true,"aiPaused":true,"hiddenChatGuids":["{ADA}","{BOOK_CLUB}"]}}"#
+    );
+    let (base, seen) = mock_server(vec![("200 OK", account.leak()), OK, OK]);
+    let (state, _dir) = just_paired(&base);
+    state.update(|s| s.ai_hidden_chat_guids = vec![ADA.into(), BOB.into()]);
+
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    assert_eq!(seen.recv().expect("question").body, question());
+    assert_eq!(
+        seen.recv().expect("answer").body,
+        json!({"asksFirst": true, "cloudStorage": true, "aiPaused": true}),
+        "the hidden chats wait until this Mac knows who is added"
+    );
+    let saved = state.get();
+    assert!(saved.cloud_storage && saved.ai_paused && !saved.access_unknown);
+    assert_eq!(saved.ai_hidden_chat_guids, [ADA, BOB, BOOK_CLUB]);
+
+    state.update(|s| {
+        s.tracked_handles = vec!["+15551234567".into()];
+        s.tracked_handles_hash = Some("hash".into());
+    });
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    assert_eq!(
+        seen.recv().expect("update").body["hiddenChatGuids"],
+        json!([BOOK_CLUB, ADA])
+    );
+}
+
+#[test]
+fn a_mac_that_cannot_ask_sends_nothing_of_its_own() {
+    let (store, _chats) = chat_store();
+    let (base, seen) = mock_server(vec![("500 Internal Server Error", "{}")]);
+    let (state, _dir) = just_paired(&base);
+    assert!(access::push(&state, &store).is_err());
+    assert_eq!(seen.recv().expect("question").body, question());
+    assert!(state.get().access_unknown);
+}
+
+#[test]
+fn a_mac_that_was_not_the_active_one_asks_when_it_takes_over() {
+    let (store, _chats) = chat_store();
+    let refused = ("409 Conflict", r#"{"error":"not_active_device"}"#);
+    let (base, seen) = mock_server(vec![refused, refused, OK, OK]);
+    let (state, _dir) = paired(&base);
+    for _ in 0..2 {
+        assert_eq!(
+            access::push(&state, &store),
+            Err(AccessError::NotActiveDevice)
+        );
+    }
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    assert!(state.get().cloud_storage, "the account's copy stays");
+    let bodies: Vec<Value> = seen.try_iter().map(|r| r.body).collect();
+    assert_eq!(bodies[1..3], [question(), question()]);
+    assert_eq!(bodies[3]["cloudStorage"], true);
+}
+
+#[test]
+fn the_users_own_switch_counts_but_a_pause_and_hidden_chats_still_arrive() {
+    let (store, _chats) = chat_store();
+    let account =
+        format!(r#"{{"storesMessages":true,"aiPaused":true,"hiddenChatGuids":["{ADA}"]}}"#);
+    let (base, seen) = mock_server(vec![("200 OK", account.leak()), COPY_OFF]);
+    let (state, _dir) = just_paired(&base);
+    access::set_cloud_storage(&state, false);
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    assert_eq!(seen.recv().expect("question").body, question());
+    let told = seen.recv().expect("settings").body;
+    assert_eq!(
+        (&told["cloudStorage"], &told["aiPaused"]),
+        (&json!(false), &json!(true))
+    );
+    let saved = state.get();
+    assert_eq!(saved.ai_hidden_chat_guids, [ADA]);
+    assert!(!saved.cloud_storage_picked, "a later takeover asks again");
+}
+
+#[test]
+fn a_mac_that_slept_through_a_takeover_asks_when_the_server_says_so() {
+    let (store, _chats) = chat_store();
+    let account =
+        format!(r#"{{"storesMessages":true,"aiPaused":true,"hiddenChatGuids":["{ADA}"]}}"#);
+    let (base, seen) = mock_server(vec![
+        ("409 Conflict", r#"{"error":"ask_first"}"#),
+        ("200 OK", account.leak()),
+        OK,
+    ]);
+    let (state, _dir) = paired(&base);
+    state.update(|s| {
+        s.backfill.insert(ADA.into(), BACKFILL_DONE);
+    });
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    let bodies: Vec<Value> = seen.try_iter().map(|r| r.body).collect();
+    assert_eq!(bodies[1], question());
+    assert!(state.get().backfill.is_empty(), "the copy may be a new one");
+    assert_eq!(
+        bodies[2],
+        json!({"asksFirst": true, "cloudStorage": true, "aiPaused": true}),
+        "its list of added people may be old, so the hidden chats wait"
+    );
+    let saved = state.get();
+    assert_eq!(saved.ai_hidden_chat_guids, [ADA]);
+    assert_eq!((saved.tracked_handles_hash, saved.adoptions), (None, 1));
+}
+
+#[test]
+fn a_switch_moved_while_another_mac_is_active_is_forgotten() {
+    let (store, _chats) = chat_store();
+    let refused = ("409 Conflict", r#"{"error":"not_active_device"}"#);
+    for enabled in [true, false] {
+        let account = if enabled { COPY_OFF } else { OK };
+        let (base, _seen) = mock_server(vec![refused, refused, account, account]);
+        let (state, _dir) = paired(&base);
+        let push = || access::push(&state, &store);
+        assert_eq!(push(), Err(AccessError::NotActiveDevice));
+        access::set_cloud_storage(&state, enabled);
+        assert_eq!(push(), Err(AccessError::NotActiveDevice));
+        assert!(!state.get().cloud_storage && !state.get().cloud_storage_picked);
+
+        assert_eq!(push(), Ok(Pushed::Applied));
+        assert_eq!(state.get().cloud_storage, !enabled, "as the account had it");
+    }
+}
+
+#[test]
+fn a_cloud_copy_deleted_on_the_web_turns_the_switch_off_and_says_so() {
+    let (store, _chats) = chat_store();
+    let (base, seen) = mock_server(vec![COPY_OFF, COPY_OFF]);
+    let (state, _dir) = paired(&base);
+    state.update(|s| {
+        s.cloud_storage = true;
+        s.backfill.insert(ADA.into(), BACKFILL_DONE);
+    });
+
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Applied));
+    let sent: Vec<Value> = seen
+        .try_iter()
+        .map(|r| r.body["cloudStorage"].clone())
+        .collect();
+    assert_eq!(sent, [json!(true), json!(false)]);
+    let saved = state.get();
+    assert!(!saved.cloud_storage && saved.backfill.is_empty());
+    assert_eq!(access::push(&state, &store), Ok(Pushed::Unchanged));
 }

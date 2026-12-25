@@ -91,6 +91,9 @@ pub struct SyncRequest {
 pub struct SyncResponse {
     pub ok: bool,
     pub required_version: String,
+    /// False once the cloud copy was deleted on the web.
+    #[serde(default)]
+    pub stores_messages: Option<bool>,
     pub tracked_handles_hash: String,
     pub tracked_handles: Option<Vec<String>>,
     pub tracked_chat_guids: Option<Vec<String>>,
@@ -210,19 +213,39 @@ pub struct AccountInfo {
 }
 
 /// What the server applies for this device: the cloud copy, pause, and which added chats are hidden.
+/// What is left out stays as it is, so [`DeviceAccess::question`] changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceAccess {
-    pub cloud_storage: bool,
-    pub ai_paused: bool,
-    pub hidden_chat_guids: Vec<String>,
+    /// Always true: the server then refuses settings if another Mac was in charge meanwhile.
+    pub asks_first: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_storage: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_paused: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_chat_guids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+impl DeviceAccess {
+    pub fn question() -> Self {
+        Self {
+            asks_first: true,
+            cloud_storage: None,
+            ai_paused: None,
+            hidden_chat_guids: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceAccessResponse {
     pub stores_messages: bool,
     pub ai_paused: bool,
+    /// Only in answer to a question.
+    #[serde(default)]
+    pub hidden_chat_guids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -237,6 +260,8 @@ pub enum AccessError {
     Revoked,
     #[error("Another Mac is the active one for your Overlook account, so this Mac's settings were not applied.")]
     NotActiveDevice,
+    #[error("This Mac has to read your account's settings first. It keeps trying.")]
+    AskFirst,
     #[error(
         "Can't reach Overlook. Your settings are saved on this Mac and apply when it reconnects."
     )]
@@ -396,10 +421,10 @@ impl CrmClient {
         }
         if status == reqwest::StatusCode::CONFLICT {
             let body = response.json::<ErrorBody>().ok().and_then(|b| b.error);
-            return Err(if body.as_deref() == Some("not_active_device") {
-                AccessError::NotActiveDevice
-            } else {
-                AccessError::Server(status.to_string())
+            return Err(match body.as_deref() {
+                Some("not_active_device") => AccessError::NotActiveDevice,
+                Some("ask_first") => AccessError::AskFirst,
+                _ => AccessError::Server(status.to_string()),
             });
         }
         if !status.is_success() {

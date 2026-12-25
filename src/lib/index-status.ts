@@ -6,7 +6,7 @@ const PAUSE_REASONS: Record<IndexPauseReason, string> = {
   thermal: 'Paused while your Mac cools down',
 };
 
-function megabytes(bytes: number): string {
+export function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 

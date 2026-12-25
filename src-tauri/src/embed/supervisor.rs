@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,8 @@ const RESPAWN_GAP: Duration = Duration::from_secs(10);
 const RETRY_BASE: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(60 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// Longer than a stalled download takes to notice it was cancelled.
+const HOLD_TIMEOUT: Duration = Duration::from_secs(70);
 
 const DOWNLOAD_FAILED: &str = "Could not download the search model. Retrying shortly.";
 const INDEXER_FAILED: &str = "Indexing stopped unexpectedly. Retrying shortly.";
@@ -75,6 +77,43 @@ pub struct IndexStatus {
 #[derive(Default)]
 pub struct IndexRuntime {
     status: Mutex<IndexStatus>,
+    gate: Mutex<Gate>,
+}
+
+/// Lets the app stop indexing while it changes the store or the model.
+#[derive(Default)]
+struct Gate {
+    holds: u32,
+    /// The indexer or a download was running after the last look.
+    busy: bool,
+}
+
+impl IndexRuntime {
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stops the indexer and any download, and keeps them stopped until the guard is dropped.
+    pub fn hold(&self) -> Result<Hold<'_>, String> {
+        self.gate().holds += 1;
+        let hold = Hold(self);
+        let deadline = Instant::now() + HOLD_TIMEOUT;
+        while self.gate().busy {
+            if Instant::now() > deadline {
+                return Err("The search index is still busy. Try again in a minute.".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(hold)
+    }
+}
+
+pub struct Hold<'a>(&'a IndexRuntime);
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        self.0.gate().holds -= 1;
+    }
 }
 
 pub fn current_status(app: &AppHandle) -> IndexStatus {
@@ -113,7 +152,12 @@ pub fn start(app: AppHandle) {
             supervisor.set_policy(Policy {
                 pause_on_battery: state.pause_indexing_on_battery,
             });
-            let status = supervisor.tick(state.is_paired());
+            let runtime = app.state::<IndexRuntime>();
+            // Held across the tick, so no indexer starts after a hold was granted.
+            let mut gate = runtime.gate();
+            let status = supervisor.tick(state.is_paired() && gate.holds == 0);
+            gate.busy = supervisor.is_busy();
+            drop(gate);
             if published.as_ref() != Some(&status) {
                 *app.state::<IndexRuntime>()
                     .status
