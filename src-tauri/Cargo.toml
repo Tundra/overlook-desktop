@@ -1,6 +1,6 @@
 [package]
 name = "crm-desktop"
-version = "0.25.0"
+version = "0.25.1"
 description = "Overlook for Mac: lets your AI assistants query your local iMessage history"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -9,7 +9,7 @@ publish = false
 
 [lib]
 name = "crm_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
