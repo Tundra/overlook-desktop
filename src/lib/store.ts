@@ -33,7 +33,12 @@ interface AppStore {
   bridge?: BridgeStatus;
   permission?: PermissionStatus;
   permissionWasRevoked: boolean;
+  /** Installed, and waiting for a restart. */
   updateVersion?: string;
+  /** Found by a check the user asked for. */
+  availableVersion?: string;
+  /** The user just restarted into it. */
+  updatedVersion?: string;
   indexStatus?: IndexStatus;
   isUninstallOpen: boolean;
   chatDb: ChatDbCache;
@@ -47,6 +52,8 @@ interface AppStore {
   applyCloudStorage: (cloudStorage: boolean) => void;
   applyPermission: (permission: PermissionStatus) => void;
   setUpdateVersion: (version: string) => void;
+  setAvailableVersion: (version: string | undefined) => void;
+  setUpdatedVersion: (version: string | undefined) => void;
   setIndexStatus: (status: IndexStatus) => void;
   setUninstallOpen: (isOpen: boolean) => void;
   patchChatDb: (patch: Partial<ChatDbCache>) => void;
@@ -77,6 +84,8 @@ export const useAppStore = create<AppStore>((set) => ({
             (s.permission?.state === 'granted' && permission.state === 'denied'),
     })),
   setUpdateVersion: (version) => set({ updateVersion: version }),
+  setAvailableVersion: (availableVersion) => set({ availableVersion }),
+  setUpdatedVersion: (updatedVersion) => set({ updatedVersion }),
   setIndexStatus: (indexStatus) => set({ indexStatus }),
   setUninstallOpen: (isUninstallOpen) => set({ isUninstallOpen }),
   patchChatDb: (patch) => set((s) => ({ chatDb: { ...s.chatDb, ...patch } })),

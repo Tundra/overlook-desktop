@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use time::macros::format_description;
@@ -14,7 +14,7 @@ use crate::data_dir::DataDir;
 use crate::embed::supervisor::IndexRuntime;
 use crate::state::StateStore;
 use crate::store::{backup, Store};
-use crate::{chatdb, link, private_fs, sync};
+use crate::{chatdb, link, platform, private_fs, sync};
 
 /// Replacing or deleting the store takes turns with reading Messages into it and with backups.
 #[derive(Default)]
@@ -164,9 +164,42 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
+/// [`LocalDataStatus`] with where the files are, as shown to the user.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDataReport {
+    #[serde(flatten)]
+    status: LocalDataStatus,
+    database_path: String,
+    model_path: String,
+}
+
 #[tauri::command(async)]
-pub fn local_data_status(app: AppHandle) -> LocalDataStatus {
-    status(&app.state::<Arc<Store>>(), &app.state::<DataDir>())
+pub fn local_data_status(app: AppHandle) -> LocalDataReport {
+    let data = app.state::<DataDir>();
+    let home = dirs::home_dir();
+    let shown = |path: &Path| platform::with_tilde(path, home.as_deref());
+    LocalDataReport {
+        status: status(&app.state::<Arc<Store>>(), &data),
+        database_path: shown(&data.store()),
+        model_path: shown(&data.models()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalFile {
+    Database,
+    Model,
+}
+
+#[tauri::command(async)]
+pub fn reveal_local_data(app: AppHandle, file: LocalFile) -> Result<(), String> {
+    let data = app.state::<DataDir>();
+    platform::reveal_in_finder(&match file {
+        LocalFile::Database => data.store(),
+        LocalFile::Model => data.models(),
+    })
 }
 
 /// Asks where to save. `None` when the user cancelled, otherwise the file's name.

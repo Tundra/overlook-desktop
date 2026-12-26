@@ -105,6 +105,7 @@ fn remove_data(app: &AppHandle, removal: Removal) -> Result<(), String> {
     let removed = local_data::remove_files(&store, &app.state::<ActivityLog>(), &data, removal)
         .and_then(|()| {
             if removal.is_everything() {
+                data.remove_leftover().map_err(|e| e.to_string())?;
                 app.state::<StateStore>()
                     .remove()
                     .map_err(|e| e.to_string())?;

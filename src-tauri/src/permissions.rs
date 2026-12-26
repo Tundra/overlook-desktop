@@ -232,23 +232,7 @@ pub fn open_settings() -> Result<(), String> {
 /// and, under `tauri dev`, a path inside `target/debug` nobody wants to type.
 #[cfg(target_os = "macos")]
 pub fn reveal_grant_target() -> Result<(), String> {
-    let target = grant_target(&std::env::current_exe().unwrap_or_default());
-
-    Command::new("open")
-        .arg("-R")
-        .arg(&target)
-        .status()
-        .map_err(|err| format!("could not run `open`: {err}"))
-        .and_then(|status| {
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "`open -R {}` exited with {status}",
-                    target.display()
-                ))
-            }
-        })
+    crate::platform::reveal_in_finder(&grant_target(&std::env::current_exe().unwrap_or_default()))
 }
 
 #[cfg(not(target_os = "macos"))]

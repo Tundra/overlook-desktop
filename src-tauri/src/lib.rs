@@ -11,6 +11,7 @@ pub mod people;
 pub mod permissions;
 pub mod platform;
 pub mod private_fs;
+pub mod relaunch;
 pub mod rules;
 pub mod server;
 pub mod state;
@@ -32,12 +33,15 @@ use embed::supervisor::{IndexRuntime, IndexStatus};
 #[cfg(target_os = "macos")]
 use permissions::AccessState;
 use permissions::PermissionStatus;
+use relaunch::Launch;
 use serde::Serialize;
 use state::{AiVisibility, StateStore};
 use sync::api::AccountInfo;
 use sync::pairing::{PairingInfo, PairingSession};
 use sync::SyncStatus;
 use tauri::window::Color;
+#[cfg(target_os = "macos")]
+use tauri::RunEvent;
 use tauri::{App, AppHandle, Emitter, Manager, Theme, WindowEvent};
 
 /// Tauri commands must return a serializable error, so surface the message.
@@ -136,7 +140,7 @@ fn reveal_app_in_finder() -> CommandResult<()> {
 /// Relaunch. Granting Full Disk Access generally does not reach an already
 /// running process — TCC binds the decision at launch — so this is the last step
 /// of onboarding.
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_app(app: AppHandle) -> CommandResult<()> {
     if tauri::is_dev() {
         return Err(
@@ -147,7 +151,7 @@ fn restart_app(app: AppHandle) -> CommandResult<()> {
         );
     }
 
-    app.restart()
+    relaunch::restart(&app, true)
 }
 
 #[tauri::command(async)]
@@ -417,6 +421,29 @@ fn watch_permission(app: AppHandle) {
     });
 }
 
+/// Returns whether this launch shows the window.
+fn manage_state(app: &App) -> CommandResult<bool> {
+    let data = DataDir::locate()?.rename_old();
+    if let Err(error) = data.prepare() {
+        eprintln!("could not make the data folder private: {error}");
+    }
+    let state = StateStore::load(data.state());
+    let launch = Launch::begin(&state, std::env::args().any(|arg| arg == "--hidden"));
+    let show_window = launch.show_window;
+    app.manage(launch);
+    app.manage(state);
+    app.manage(Arc::new(store::Store::new(data.store())));
+    app.manage(ActivityLog::load(data.activity()));
+    app.manage(data);
+    app.manage(local_data::StoreTurn::default());
+    app.manage(PairingSession::default());
+    app.manage(sync::SyncRuntime::default());
+    app.manage(link::LinkRuntime::default());
+    app.manage(IndexRuntime::default());
+    app.manage(updates::Installed::default());
+    Ok(show_window)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // The indexer and the query helper are this same executable, started by the app.
@@ -435,7 +462,7 @@ pub fn run() {
         }));
     }
 
-    builder
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
@@ -443,29 +470,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let data = DataDir::locate()?;
-            if let Err(error) = data.prepare() {
-                eprintln!("could not make the data folder private: {error}");
-            }
-            app.manage(StateStore::load(data.state()));
-            app.manage(Arc::new(store::Store::new(data.store())));
-            app.manage(ActivityLog::load(data.activity()));
-            app.manage(data);
-            app.manage(local_data::StoreTurn::default());
-            app.manage(PairingSession::default());
-            app.manage(sync::SyncRuntime::default());
-            app.manage(link::LinkRuntime::default());
-            app.manage(IndexRuntime::default());
+            let show_window = manage_state(app)?;
 
             tray::init(app)?;
 
-            // The window is configured hidden; a `--hidden` (autostart) launch
-            // stays in the tray, anything else opens it.
-            if std::env::args().any(|arg| arg == "--hidden") {
-                tray::hide_main_window(app.handle());
-            } else {
+            // The window is configured hidden.
+            if show_window {
                 paint_dark_background(app);
                 tray::show_main_window(app.handle());
+            } else {
+                tray::hide_main_window(app.handle());
             }
 
             #[cfg(target_os = "macos")]
@@ -494,6 +508,8 @@ pub fn run() {
             reveal_app_in_finder,
             restart_app,
             check_for_updates,
+            updates::install_update,
+            relaunch::updated_version,
             list_conversations,
             list_messages,
             bridge_status,
@@ -502,6 +518,7 @@ pub fn run() {
             pairing_cancel,
             local_data::sign_out,
             local_data::local_data_status,
+            local_data::reveal_local_data,
             local_data::back_up_data,
             local_data::restore_data,
             uninstall::uninstall,
@@ -522,6 +539,18 @@ pub fn run() {
             autostart::autostart_status,
             autostart::set_autostart
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+    #[cfg(target_os = "macos")]
+    app.run(on_run_event);
+    #[cfg(not(target_os = "macos"))]
+    app.run(|_, _| {});
+}
+
+/// Opening the app again in Finder while only the menu bar icon shows.
+#[cfg(target_os = "macos")]
+fn on_run_event(app: &AppHandle, event: RunEvent) {
+    if let RunEvent::Reopen { .. } = event {
+        tray::show_main_window(app);
+    }
 }

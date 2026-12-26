@@ -116,12 +116,12 @@ pub fn init(app: &App) -> tauri::Result<()> {
             &MenuItemBuilder::with_id("open", "Open").build(app)?,
             &MenuItemBuilder::with_id("sync", "Sync Now").build(app)?,
             &ai_pause_item,
-            &MenuItemBuilder::with_id("update", "Check for Updates").build(app)?,
+            &MenuItemBuilder::with_id("update", "Check for updates").build(app)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItemBuilder::with_id("uninstall", "Uninstall Overlook…")
                 .enabled(uninstall::available())
                 .build(app)?,
-            &MenuItemBuilder::with_id("quit", "Quit & Stop Syncing").build(app)?,
+            &MenuItemBuilder::with_id("quit", "Quit Overlook").build(app)?,
         ])
         .build()?;
 

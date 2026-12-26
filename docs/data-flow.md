@@ -28,7 +28,7 @@ This describes the code in this repository. Each claim names the file it comes f
 
 ## What it stores on your Mac
 
-Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-agent/`. Development builds use the `.dev` names (`data_dir.rs`).
+Everything is in `~/Library/Application Support/Overlook/`. Development builds use the `.dev` names. Before 0.25 the folder was called `com.tundraspace.crm.imessage-agent`; the app renames it when it starts, and keeps using the old one if macOS refuses (`data_dir.rs`).
 
 | File | Contents |
 | --- | --- |
@@ -41,7 +41,7 @@ Everything is in `~/Library/Application Support/com.tundraspace.crm.imessage-age
 - The folder and the files in it are readable only by your macOS account; the app tightens older files when it starts (`data_dir.rs`, `private_fs.rs`). **Other programs running under your account can still read this copy, and macOS Full Disk Access protection does not cover it.**
 - **Deleted and edited messages can remain in `overlook.db`.** Edits, unsends and single deletions made after a message was indexed are not picked up (`store/ingest.rs`).
 - Signing out removes the device token, account and list of added people from this Mac, and unregisters it with the server (see "HTTP requests"). It asks whether to delete `overlook.db` (with the activity log) and the model too. What you do not tick stays, and so do your pause, visibility and hidden-chat settings (`local_data.rs`; `state.rs`, `unpaired`).
-- "Uninstall Overlook…", in Settings and the menu bar, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
+- "Uninstall Overlook…", in Settings and the menu bar, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file, anything an older version left in the old data folder, and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
 - "Back up…" writes a copy of `overlook.db` to a file you choose. **The backup is not encrypted.** It holds your messages, and no token or settings. "Restore…" checks that the file was made from this Mac's Messages history before it replaces `overlook.db` (`store/backup.rs`).
 - After you first sign in, the app adds a login item so it starts with your Mac. You can turn that off in Settings (`autostart.rs`).
 
@@ -145,7 +145,7 @@ The model runs in a separate process on your Mac. That process is this same app 
 
 ## Updates
 
-Release builds check for updates and **install them automatically**. If the window is hidden the app then restarts itself; if it is open, it asks you to restart (`updates.rs`).
+Release builds check for updates and **install them automatically**. If the window is hidden the app then restarts itself; if it is open, it asks you to restart. "Check for updates" asks before it installs anything (`updates.rs`, `relaunch.rs`).
 
 The updater accepts a download only if its signature matches the public key in `tauri.conf.json` and was made for the version being offered, so an older release cannot be passed off as a newer one. This is separate from Apple's code signing. The check is a plain request without an account or device token, but the server sees your IP address.
 

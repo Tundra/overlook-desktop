@@ -4,7 +4,7 @@ import { outlookEnabled } from '../../lib/features';
 import { useAppStore } from '../../lib/store';
 import type { PermissionStatus } from '../../types';
 import { MicrosoftNavLink } from '../microsoft/microsoft-nav-link';
-import { WorkspaceLabel } from '../ui/workspace-label';
+import { OverlookLabel } from '../ui/overlook-label';
 import { AccountCard } from './account-card';
 import { type NavIndicator, NavLink } from './nav-link';
 import { SendFeedbackButton } from './send-feedback-button';
@@ -27,7 +27,7 @@ export function Sidebar() {
   return (
     <aside className="flex w-60 shrink-0 flex-col">
       <div className="shrink-0 px-3 pb-2">
-        <WorkspaceLabel />
+        <OverlookLabel />
       </div>
 
       <nav data-tauri-drag-region className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3">

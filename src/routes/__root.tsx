@@ -7,6 +7,8 @@ import { UninstallDialog } from '../components/settings/uninstall-dialog';
 import { Sidebar } from '../components/shell/sidebar';
 import { TitleBar } from '../components/shell/title-bar';
 import { UpdateBanner } from '../components/update-banner';
+import { UpdateDialog } from '../components/update-dialog';
+import { UpdatedBanner } from '../components/updated-banner';
 import { useAppStore } from '../lib/store';
 import { followTheme } from '../lib/theme';
 import { useTauriEvents } from '../lib/use-tauri-events';
@@ -23,6 +25,7 @@ function RootLayout() {
     <>
       <Screen />
       <UninstallDialog />
+      <UpdateDialog />
     </>
   );
 }
@@ -44,6 +47,7 @@ function Screen() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col gap-2 pb-3 pr-3">
+          <UpdatedBanner />
           <UpdateBanner />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white">
             <Outlet />

@@ -6,12 +6,14 @@ import {
   getBridgeStatus,
   getCapabilities,
   getIndexStatus,
+  getUpdatedVersion,
   onAccountChange,
   onAiPaused,
   onCloudStorage,
   onIndexStatus,
   onSyncStatus,
   onUninstallRequested,
+  onUpdateAvailable,
   onUpdateReady,
 } from './bridge';
 import { useAppStore } from './store';
@@ -47,6 +49,12 @@ export function useTauriEvents() {
     void onUninstallRequested(() => useAppStore.getState().setUninstallOpen(true)).then(track);
     void onAccountChange((account) => useAppStore.getState().setAccount(account)).then(track);
     void onUpdateReady((version) => useAppStore.getState().setUpdateVersion(version)).then(track);
+    void onUpdateAvailable((version) => useAppStore.getState().setAvailableVersion(version)).then(
+      track,
+    );
+    void getUpdatedVersion().then((version) => {
+      if (!cancelled) useAppStore.getState().setUpdatedVersion(version);
+    });
 
     let unfocusPermission: (() => void) | undefined;
     void getCapabilities().then((capabilities) => {

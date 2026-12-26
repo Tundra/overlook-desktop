@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 const SYNC_STATUS_EVENT = 'sync-status';
 const UPDATE_READY_EVENT = 'update-ready';
+const UPDATE_AVAILABLE_EVENT = 'update-available';
 const ACCOUNT_EVENT = 'account-changed';
 const INDEX_STATUS_EVENT = 'index-status';
 const AI_ACTIVITY_EVENT = 'ai-activity';
@@ -145,13 +146,17 @@ export function cancelPairing(): Promise<boolean> {
   return invoke<boolean>('pairing_cancel');
 }
 
-/** What the app keeps on this Mac. Mirrors `LocalDataStatus` in `src-tauri`. */
+/** What the app keeps on this Mac. Mirrors `LocalDataReport` in `src-tauri`. */
 export interface LocalDataStatus {
   /** `null` when the database is there but can't be read. */
   messages: number | null;
   databaseBytes: number;
   modelBytes: number;
+  databasePath: string;
+  modelPath: string;
 }
+
+export type LocalFile = 'database' | 'model';
 
 export interface LocalDataRemoval {
   deleteDatabase: boolean;
@@ -160,6 +165,10 @@ export interface LocalDataRemoval {
 
 export function getLocalDataStatus(): Promise<LocalDataStatus> {
   return invoke<LocalDataStatus>('local_data_status');
+}
+
+export function revealLocalData(file: LocalFile): Promise<void> {
+  return invoke('reveal_local_data', { file });
 }
 
 /** Asks where to save. Resolves to the file's name, or `undefined` when cancelled. */
@@ -286,8 +295,23 @@ export function checkForUpdates(): Promise<void> {
   return invoke('check_for_updates');
 }
 
+/** Restarts the app when done, so it only settles by rejecting. */
+export function installUpdate(): Promise<void> {
+  return invoke('install_update');
+}
+
+/** The running version, if the user just restarted into it. */
+export function getUpdatedVersion(): Promise<string | undefined> {
+  return invoke<string | null>('updated_version').then((version) => version ?? undefined);
+}
+
 export function getAppVersion(): Promise<string> {
   return getVersion();
+}
+
+/** Fires when a check the user asked for finds an update. */
+export function onUpdateAvailable(handler: (version: string) => void): Promise<UnlistenFn> {
+  return listen<string>(UPDATE_AVAILABLE_EVENT, (event) => handler(event.payload));
 }
 
 /** Fires after an update is installed while the window is visible. */

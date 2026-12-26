@@ -76,6 +76,18 @@ pub struct AgentState {
     pub chunk_acks: HashMap<String, String>,
     /// Moves whenever acknowledgements are forgotten, so a pass that began earlier saves none.
     pub chunk_acks_generation: u64,
+    /// Written just before the app restarts itself, and taken by the launch that follows.
+    pub relaunch: Option<Relaunch>,
+}
+
+/// Read by the next version, so it must accept missing fields: failing would reset the whole state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Relaunch {
+    pub show_window: bool,
+    pub from_version: String,
+    /// Unix seconds.
+    pub at: i64,
 }
 
 /// Defaults to current, so a fresh or reset state needs no migration.
