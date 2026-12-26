@@ -24,7 +24,7 @@ export function SignOutDialog({ isOpen, onOpenChange }: SignOutDialogProps) {
     >
       <p>
         Your AI can't read this Mac until you sign in again. The message database and search model
-        stay here unless you tick them, so signing in again is quick.
+        stay on this Mac unless you tick them.
       </p>
     </LocalDataDialog>
   );

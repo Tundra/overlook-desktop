@@ -60,8 +60,8 @@ export function SignInScreen() {
         </h1>
         <p className="mt-1 text-sm text-neutral-500">
           {revoked
-            ? 'This device was disconnected — sign in again to continue.'
-            : 'Connect this Mac to your account to sync and access your data.'}
+            ? 'This Mac was disconnected. Sign in again to continue.'
+            : 'Connect this Mac to your account.'}
         </p>
 
         {pairing ? (

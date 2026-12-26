@@ -30,8 +30,8 @@ export function PeoplePage() {
           )}
         </PageHeader>
         <p className="mb-3 text-sm text-neutral-600">
-          Adding someone saves their contact card to Overlook. Their messages stay on your Mac
-          unless you turn on the cloud copy. Group chats they are in are treated the same way.
+          Adding someone saves their contact card to Overlook. Their messages, including group
+          chats, stay on your Mac unless you turn on the cloud copy.
         </p>
         <PeopleSearch value={people.search} onChange={people.setSearch} />
       </div>

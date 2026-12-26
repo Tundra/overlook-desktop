@@ -26,7 +26,7 @@ export function PauseOnBatterySwitch() {
         onChange={(enabled) => void toggle(enabled)}
       />
       <p className="mt-1.5 text-xs text-neutral-400">
-        Off by default. On battery, indexing runs at half speed. It always pauses in Low Power Mode.
+        When off, indexing runs at half speed on battery. It always pauses in Low Power Mode.
       </p>
     </div>
   );

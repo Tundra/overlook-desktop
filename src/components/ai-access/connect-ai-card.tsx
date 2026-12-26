@@ -66,8 +66,8 @@ export function ConnectAiCard() {
             </div>
           )}
           <p className="mt-3 text-xs text-neutral-500">
-            Neither there? Google doesn't offer it to work or school accounts, or outside the US. It
-            also needs English, History on, and an age of 18 or over.
+            Neither there? You need to be 18 or over and in the US, with a personal Google account
+            set to English and History turned on.
           </p>
         </AssistantRow>
         {serverUrl && mcpUrl && <DeveloperCommands serverUrl={serverUrl} mcpUrl={mcpUrl} />}

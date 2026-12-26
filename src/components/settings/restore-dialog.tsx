@@ -48,8 +48,8 @@ export function RestoreDialog({ isOpen, onOpenChange, onRestored }: RestoreDialo
               Restore the message database?
             </Heading>
             <p>
-              The backup replaces the message database on this Mac. Overlook then adds the messages
-              that arrived since.
+              This replaces the message database on this Mac, then adds messages that arrived since
+              the backup.
             </p>
             {error && (
               <p role="alert" className="text-xs text-red-600">

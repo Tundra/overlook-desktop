@@ -53,7 +53,7 @@ export function LocalDataChoices({
           {hasModel && ` (${megabytes(status.modelBytes)})`}
         </span>
         <span className="block text-xs">
-          {hasModel ? 'Downloaded again if you sign in again' : 'Not on this Mac'}
+          {hasModel ? 'Downloads again if you sign back in' : 'Not on this Mac'}
         </span>
       </Checkbox>
 
@@ -64,9 +64,9 @@ export function LocalDataChoices({
         >
           <p className="font-medium">You can't undo this.</p>
           <p>
-            If you sign in again, Overlook has to rebuild the whole database. That takes{' '}
-            {rebuildTime(status)}. Messages you've since deleted from Apple's Messages app can't be
-            recovered. Your conversations in Messages aren't affected.
+            Rebuilding the database later takes {rebuildTime(status)}, and won't bring back messages
+            you've deleted from Apple's Messages app. Your conversations in Messages aren't
+            affected.
           </p>
           <BackUpButton
             label="Back up first…"

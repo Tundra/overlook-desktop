@@ -27,8 +27,8 @@ export function TurnOffCloudCopyDialog({
               Delete the cloud copy?
             </Heading>
             <p>
-              Overlook deletes the messages it stores in the cloud. They stay on this Mac, but your
-              AI can't read them while this Mac is asleep or off.
+              Your messages stay on this Mac, but your AI can't read them while this Mac is asleep
+              or off.
             </p>
           </div>
           <div className="flex justify-end gap-2 border-t border-neutral-200 px-5 py-4">

@@ -38,8 +38,8 @@ export function LocalDataCard() {
           </Button>
         </div>
         <p className="mt-1.5 text-xs text-neutral-400">
-          A backup saves rebuilding the message database. It works only with this Mac's Messages
-          history. It isn't encrypted, so anyone who can open the file can read your messages.
+          A backup lets you skip rebuilding the message database. It only works with this Mac's
+          Messages history. It isn't encrypted, so anyone with the file can read your messages.
         </p>
       </div>
       <div className="mt-3 border-t border-neutral-100 pt-3">
@@ -52,7 +52,7 @@ export function LocalDataCard() {
         </Button>
         <p className="mt-1.5 text-xs text-neutral-400">
           {capabilities.uninstall
-            ? 'Dragging the app to the Trash instead leaves the message database and search model on this Mac.'
+            ? 'Dragging the app to the Trash leaves the message database and search model behind.'
             : 'Unavailable in dev builds, which have no app to remove.'}
         </p>
       </div>

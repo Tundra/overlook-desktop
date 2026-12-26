@@ -17,9 +17,9 @@ export function UninstallDialog() {
       onConfirm={uninstallApp}
     >
       <p>
-        This signs you out, moves the app to the Trash and quits it. The message database and search
-        model stay on this Mac unless you tick them, so installing Overlook again is quick. Tick
-        both to leave nothing behind, including your settings.
+        This signs you out and moves the app to the Trash. The message database and search model
+        stay on this Mac unless you tick them. Tick both to remove everything from this Mac,
+        including your settings.
       </p>
     </LocalDataDialog>
   );

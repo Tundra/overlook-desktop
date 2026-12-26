@@ -120,7 +120,7 @@ fn wait_for_approval(
     let mut interval = pending.interval;
     loop {
         if Instant::now() >= pending.expires_at {
-            return Err("Pairing code expired — try again".into());
+            return Err("Pairing code expired. Try again.".into());
         }
         std::thread::sleep(interval);
         if !session.is_current(pending.attempt) {

@@ -41,9 +41,8 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
             Move this app to Applications first
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">
-            macOS is running a <strong className="font-medium">temporary copy</strong> of this app
-            because it was opened straight from the download. Full Disk Access can never reach a
-            temporary copy, so granting it now would have no effect.
+            macOS is running a <strong className="font-medium">temporary copy</strong> from your
+            download. Full Disk Access won't work on it.
           </p>
           <ol className="mt-5 flex flex-col gap-3 text-sm text-neutral-700">
             <Step number={1}>
@@ -53,7 +52,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
               In Finder, drag <strong className="font-medium">{status.grantTargetName}</strong> from
               where you downloaded it into <strong className="font-medium">Applications</strong>.
             </Step>
-            <Step number={3}>Reopen it from Applications — this screen won't come back.</Step>
+            <Step number={3}>Reopen it from Applications.</Step>
           </ol>
           <p className="mt-5 break-all border-t border-neutral-200 pt-4 font-mono text-[11px] leading-relaxed text-neutral-400">
             {status.grantTarget}
@@ -72,8 +71,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
               Full Disk Access was turned off
             </h1>
             <p className="mt-1 text-sm text-amber-800">
-              macOS just revoked this app's access to your messages. Turn it back on to continue —
-              nothing else was lost.
+              Turn it back on to continue. Nothing was lost.
             </p>
           </div>
         ) : (
@@ -82,10 +80,9 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
               Allow access to your messages
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">
-              This app reads your local iMessage database to show your conversations. macOS keeps it
-              behind <strong className="font-medium">Full Disk Access</strong>, which only you can
-              switch on. Access is read-only, and messages stay on this Mac unless you turn on the
-              cloud copy.
+              macOS requires <strong className="font-medium">Full Disk Access</strong> for Overlook
+              to show your conversations. Access is read-only, and messages stay on this Mac unless
+              you turn on the cloud copy.
             </p>
           </>
         )}
@@ -114,12 +111,12 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
           <Step number={3}>
             {status.isBundled ? (
               <>
-                When macOS offers <strong className="font-medium">Quit &amp; Reopen</strong>, accept
-                it — the grant only reaches the app on relaunch.
+                Click <strong className="font-medium">Quit &amp; Reopen</strong> when macOS asks.
+                Access starts once the app reopens.
                 {status.canRestart && (
                   <>
                     {' '}
-                    Use <em>Restart&nbsp;app</em> below if it doesn't ask.
+                    If it doesn't ask, click <em>Restart&nbsp;app</em> below.
                   </>
                 )}
               </>
@@ -155,7 +152,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
         <div className="mt-5 flex items-center gap-2 border-t border-neutral-200 pt-4">
           <span className="size-2 shrink-0 motion-safe:animate-pulse rounded-full bg-amber-500" />
           <p className="text-xs text-neutral-500">
-            Waiting for access — this screen disappears on its own once it's granted.
+            Waiting for access. This screen closes once it's granted.
           </p>
         </div>
 

@@ -72,10 +72,7 @@ export function LocalDataDialog({
             </Heading>
             {children}
             {cloudStorage && (
-              <p>
-                Your cloud copy stays. You can delete it at any time in Settings on the Overlook
-                website.
-              </p>
+              <p>Your cloud copy stays. Delete it anytime in Settings on the Overlook website.</p>
             )}
             {status && (
               <LocalDataChoices

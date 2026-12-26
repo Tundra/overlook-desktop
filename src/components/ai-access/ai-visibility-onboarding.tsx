@@ -32,9 +32,7 @@ export function AiVisibilityOnboarding() {
         <div className="w-full max-w-xl rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
           <h1 className="text-base font-semibold text-neutral-900">Choose what your AI can read</h1>
           <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">
-            When your AI asks about your messages, this Mac looks up the answer and sends back only
-            what you allow here. Until you choose, that is only people you added to Overlook and
-            their groups.
+            When your AI asks about your messages, this Mac sends back only what you allow here.
           </p>
 
           <AiVisibilityRadioGroup
@@ -56,8 +54,7 @@ export function AiVisibilityOnboarding() {
           </div>
 
           <p className="mt-5 border-t border-neutral-200 pt-4 text-xs text-neutral-500">
-            You can change this at any time in AI Access, where you can also pause your AI. Any chat
-            can be hidden from it too.
+            Change this or pause your AI anytime in AI Access. You can also hide individual chats.
           </p>
 
           {error && (

@@ -65,7 +65,7 @@ async fn check(app: &AppHandle, interactive: bool) {
                 dialog(
                     app,
                     MessageDialogKind::Info,
-                    &format!("You're up to date — Overlook {version} is the latest version."),
+                    &format!("You're up to date. Overlook {version} is the latest version."),
                 );
             }
             return;

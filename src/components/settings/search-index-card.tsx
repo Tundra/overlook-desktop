@@ -14,9 +14,8 @@ export function SearchIndexCard() {
     >
       <h2 className="text-sm font-semibold text-neutral-900">Search index</h2>
       <p className="mt-2 text-sm text-neutral-500">
-        A model on this Mac lets your AI find messages by meaning, not only by exact words. It runs
-        in the background at low priority, newest messages first. Exact-word search works the whole
-        time.
+        Lets your AI find messages by meaning. It runs on this Mac, and exact-word search works
+        while it indexes.
       </p>
       <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-neutral-100 pt-3">
         <p className="text-sm text-neutral-700">{indexHeadline(status)}</p>

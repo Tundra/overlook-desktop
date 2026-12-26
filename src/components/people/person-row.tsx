@@ -26,7 +26,7 @@ export function PersonRow({ person, onChanged }: PersonRowProps) {
               <HiddenFromAiIcon
                 reason={
                   person.personHidden
-                    ? 'Hidden from AI, with every chat they are in'
+                    ? 'Hidden from AI, along with every chat they are in'
                     : 'This chat is hidden from AI'
                 }
               />

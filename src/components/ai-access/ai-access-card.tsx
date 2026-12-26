@@ -6,9 +6,8 @@ export function AiAccessCard() {
     <div className="rounded-xl border border-neutral-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-neutral-900">What your AI can read</h2>
       <p className="mt-2 text-sm text-neutral-500">
-        Pause, chats you hide here and the request limit are enforced on this Mac, so Overlook's
-        server cannot override them. Who is added or hidden as a person comes from your contacts on
-        Overlook's server; each change to who is added shows up below.
+        Overlook's server can't undo a pause or unhide a chat you hid on this Mac. It does control
+        which people are added or hidden.
       </p>
       <AiPauseSwitch />
       <AiVisibilityChoice />

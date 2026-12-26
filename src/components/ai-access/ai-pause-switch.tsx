@@ -27,8 +27,7 @@ export function AiPauseSwitch() {
         onChange={(next) => void toggle(next)}
       />
       <p className="mt-1.5 text-xs text-neutral-400">
-        While paused, your AI can read nothing from this Mac or from the cloud copy. Also in the
-        menu bar.
+        Stops your AI from reading messages on this Mac or in the cloud copy. Also in the menu bar.
       </p>
       <AccessError />
     </div>
