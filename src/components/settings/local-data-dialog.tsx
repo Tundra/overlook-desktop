@@ -13,7 +13,7 @@ interface LocalDataDialogProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
   confirmLabel: string;
   pendingLabel: string;
   onConfirm: (removal: LocalDataRemoval) => Promise<void>;
@@ -71,9 +71,7 @@ export function LocalDataDialog({
               {title}
             </Heading>
             {children}
-            {cloudStorage && (
-              <p>Your cloud copy stays. Delete it anytime in Settings on the Overlook website.</p>
-            )}
+            {cloudStorage && <p>Your cloud copy stays. Delete it in Settings on the web.</p>}
             {status && (
               <LocalDataChoices
                 status={status}

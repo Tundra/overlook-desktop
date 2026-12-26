@@ -9,6 +9,7 @@ import { usePeople } from './use-people';
 
 export function PeoplePage() {
   const capabilities = useAppStore((s) => s.capabilities);
+  const cloudStorage = useAppStore((s) => s.bridge?.cloudStorage ?? false);
   const people = usePeople();
 
   if (capabilities && !capabilities.imessage) {
@@ -30,8 +31,9 @@ export function PeoplePage() {
           )}
         </PageHeader>
         <p className="mb-3 text-sm text-neutral-600">
-          Adding someone saves their contact card to Overlook. Their messages, including group
-          chats, stay on your Mac unless you turn on the cloud copy.
+          {cloudStorage
+            ? 'Adding someone saves their contact card and messages to Overlook.'
+            : 'Adding someone saves their contact card, not their messages.'}
         </p>
         <PeopleSearch value={people.search} onChange={people.setSearch} />
       </div>

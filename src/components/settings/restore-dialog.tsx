@@ -47,10 +47,7 @@ export function RestoreDialog({ isOpen, onOpenChange, onRestored }: RestoreDialo
             <Heading slot="title" className="font-semibold text-neutral-900">
               Restore the message database?
             </Heading>
-            <p>
-              This replaces the message database on this Mac, then adds messages that arrived since
-              the backup.
-            </p>
+            <p>This replaces the message database on this Mac, then adds newer messages.</p>
             {error && (
               <p role="alert" className="text-xs text-red-600">
                 {error}

@@ -14,8 +14,7 @@ export function SearchIndexCard() {
     >
       <h2 className="text-sm font-semibold text-neutral-900">Search index</h2>
       <p className="mt-2 text-sm text-neutral-500">
-        Lets your AI find messages by meaning. It runs on this Mac, and exact-word search works
-        while it indexes.
+        Indexes your messages on this Mac so your AI can search them by meaning.
       </p>
       <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-neutral-100 pt-3">
         <p className="text-sm text-neutral-700">{indexHeadline(status)}</p>

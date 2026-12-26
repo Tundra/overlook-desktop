@@ -22,10 +22,7 @@ export function SignOutDialog({ isOpen, onOpenChange }: SignOutDialogProps) {
       pendingLabel="Signing out…"
       onConfirm={confirm}
     >
-      <p>
-        Your AI can't read this Mac until you sign in again. The message database and search model
-        stay on this Mac unless you tick them.
-      </p>
+      <p>Your AI can't read this Mac until you sign in again.</p>
     </LocalDataDialog>
   );
 }

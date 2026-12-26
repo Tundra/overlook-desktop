@@ -58,11 +58,11 @@ export function SignInScreen() {
         <h1 className="mt-4 text-lg font-semibold tracking-tight text-neutral-900">
           Sign in to Overlook
         </h1>
-        <p className="mt-1 text-sm text-neutral-500">
-          {revoked
-            ? 'This Mac was disconnected. Sign in again to continue.'
-            : 'Connect this Mac to your account.'}
-        </p>
+        {revoked && (
+          <p className="mt-1 text-sm text-neutral-500">
+            This Mac was disconnected. Sign in again to continue.
+          </p>
+        )}
 
         {pairing ? (
           <div className="mt-6 rounded-xl border border-neutral-200 bg-white p-4">

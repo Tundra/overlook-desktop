@@ -13,8 +13,7 @@ use crate::activity::ActivityLog;
 use crate::data_dir::DataDir;
 use crate::embed::supervisor::IndexRuntime;
 use crate::state::StateStore;
-use crate::store::backup;
-use crate::store::{chunk, Store};
+use crate::store::{backup, Store};
 use crate::{chatdb, link, private_fs, sync};
 
 /// Replacing or deleting the store takes turns with reading Messages into it and with backups.
@@ -44,8 +43,6 @@ impl StoreTurn {
 pub struct LocalDataStatus {
     /// `None` when the database is there but can't be read, which must not look like no database.
     pub messages: Option<i64>,
-    /// Search passages, which take most of the time to rebuild.
-    pub passages: i64,
     pub database_bytes: u64,
     pub model_bytes: u64,
 }
@@ -67,14 +64,14 @@ pub fn status(store: &Store, data: &DataDir) -> LocalDataStatus {
     if !store.path().exists() {
         return without_messages;
     }
-    let counts = store.read(|conn| {
+    let count = store.read(|conn| {
         let messages: i64 = conn.query_row("SELECT count(*) FROM message", [], |r| r.get(0))?;
-        Ok((messages, chunk::progress(conn)?.chunks))
+        Ok(messages)
     });
-    let (messages, passages) = match counts {
-        Ok((0, _)) => return without_messages,
-        Ok((messages, passages)) => (Some(messages), passages),
-        Err(_) => (None, 0),
+    let messages = match count {
+        Ok(0) => return without_messages,
+        Ok(messages) => Some(messages),
+        Err(_) => None,
     };
     let database_bytes = ["", "-wal", "-shm"]
         .iter()
@@ -83,7 +80,6 @@ pub fn status(store: &Store, data: &DataDir) -> LocalDataStatus {
         .sum();
     LocalDataStatus {
         messages,
-        passages,
         database_bytes,
         model_bytes,
     }

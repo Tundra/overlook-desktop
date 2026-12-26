@@ -26,10 +26,7 @@ export function TurnOffCloudCopyDialog({
             <Heading slot="title" className="font-semibold text-neutral-900">
               Delete the cloud copy?
             </Heading>
-            <p>
-              Your messages stay on this Mac, but your AI can't read them while this Mac is asleep
-              or off.
-            </p>
+            <p>Your AI won't be able to read these messages while this Mac is asleep or off.</p>
           </div>
           <div className="flex justify-end gap-2 border-t border-neutral-200 px-5 py-4">
             <Button onPress={() => onOpenChange(false)} className={buttonClass({ size: 'md' })}>

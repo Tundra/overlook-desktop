@@ -286,7 +286,7 @@ fn each_part_is_deleted_only_when_ticked() {
 
         let before = status(&mac.store, &mac.data);
         assert_eq!((before.messages, before.model_bytes), (Some(4), 5));
-        assert!(before.database_bytes > 0 && before.passages > 0);
+        assert!(before.database_bytes > 0);
 
         mac.store.set_sealed(removal.database);
         remove_files(&mac.store, &activity, &mac.data, removal).expect("remove");

@@ -25,8 +25,7 @@ export function DataPrivacyCard() {
     <div className="rounded-xl border border-neutral-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-neutral-900">Data and privacy</h2>
       <p className="mt-2 text-sm text-neutral-500">
-        Your messages are stored on this Mac. Overlook's server passes questions and answers between
-        your AI and this Mac without storing them.
+        Overlook's server passes answers from this Mac to your AI. It doesn't store them.
       </p>
       <div className="mt-3 border-t border-neutral-100 pt-3">
         <SettingSwitch
@@ -36,9 +35,7 @@ export function DataPrivacyCard() {
           onChange={(enabled) => (enabled ? void toggle(true) : setIsConfirming(true))}
         />
         <p className="mt-1.5 text-xs text-neutral-400">
-          Uploads these messages so your AI can read them while this Mac is asleep or off. Includes
-          everyone's messages in their group chats. Turning it off deletes the cloud copy. Signing
-          out or uninstalling doesn't.
+          Lets your AI read these messages when this Mac is asleep or off.
         </p>
         <AccessError />
       </div>

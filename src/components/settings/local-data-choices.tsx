@@ -1,7 +1,5 @@
 import type { LocalDataRemoval, LocalDataStatus } from '../../lib/bridge';
-import { countOf } from '../../lib/format';
 import { megabytes } from '../../lib/index-status';
-import { rebuildTime } from '../../lib/local-data';
 import { Checkbox } from '../ui/checkbox';
 import { BackUpButton } from './back-up-button';
 
@@ -35,13 +33,7 @@ export function LocalDataChoices({
           Also delete the message database
           {hasDatabase && ` (${megabytes(status.databaseBytes)})`}
         </span>
-        <span className="block text-xs">
-          {!hasDatabase
-            ? 'Not on this Mac'
-            : status.messages === null
-              ? 'The searchable copy of your messages'
-              : `The searchable copy of ${countOf(status.messages, 'message')}`}
-        </span>
+        {!hasDatabase && <span className="block text-xs">Not on this Mac</span>}
       </Checkbox>
       <Checkbox
         isSelected={removal.deleteModel || !hasModel}
@@ -52,9 +44,7 @@ export function LocalDataChoices({
           Also delete the search model
           {hasModel && ` (${megabytes(status.modelBytes)})`}
         </span>
-        <span className="block text-xs">
-          {hasModel ? 'Downloads again if you sign back in' : 'Not on this Mac'}
-        </span>
+        {!hasModel && <span className="block text-xs">Not on this Mac</span>}
       </Checkbox>
 
       {removal.deleteDatabase && (
@@ -62,12 +52,7 @@ export function LocalDataChoices({
           role="alert"
           className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700"
         >
-          <p className="font-medium">You can't undo this.</p>
-          <p>
-            Rebuilding the database later takes {rebuildTime(status)}, and won't bring back messages
-            you've deleted from Apple's Messages app. Your conversations in Messages aren't
-            affected.
-          </p>
+          <p className="font-medium">This can't be undone.</p>
           <BackUpButton
             label="Back up first…"
             isDisabled={isDisabled}

@@ -80,9 +80,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
               Allow access to your messages
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">
-              macOS requires <strong className="font-medium">Full Disk Access</strong> for Overlook
-              to show your conversations. Access is read-only, and messages stay on this Mac unless
-              you turn on the cloud copy.
+              Access is read-only. Messages stay on this Mac unless you turn on the cloud copy.
             </p>
           </>
         )}
@@ -111,14 +109,13 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
           <Step number={3}>
             {status.isBundled ? (
               <>
-                Click <strong className="font-medium">Quit &amp; Reopen</strong> when macOS asks.
-                Access starts once the app reopens.
+                Click <strong className="font-medium">Quit &amp; Reopen</strong> when macOS asks
                 {status.canRestart && (
                   <>
-                    {' '}
-                    If it doesn't ask, click <em>Restart&nbsp;app</em> below.
+                    , or <em>Restart&nbsp;app</em> below
                   </>
                 )}
+                .
               </>
             ) : (
               <>
@@ -151,9 +148,7 @@ export function PermissionGate({ status, wasRevoked, onRecheck }: PermissionGate
 
         <div className="mt-5 flex items-center gap-2 border-t border-neutral-200 pt-4">
           <span className="size-2 shrink-0 motion-safe:animate-pulse rounded-full bg-amber-500" />
-          <p className="text-xs text-neutral-500">
-            Waiting for access. This screen closes once it's granted.
-          </p>
+          <p className="text-xs text-neutral-500">Waiting for access…</p>
         </div>
 
         <p className="mt-3 break-all font-mono text-[11px] leading-relaxed text-neutral-400">

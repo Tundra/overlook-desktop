@@ -27,8 +27,7 @@ export function MicrosoftPage() {
       <div className="mx-auto w-full max-w-xl">
         <PageHeader icon={IconBrandWindows} iconClassName="text-sky-600" title="Microsoft" />
         <p className="mb-4 text-xs text-neutral-500">
-          Outlook is in beta, so we may need to reset synced email. You can sync it again anytime.
-          Your contacts and notes are never affected.
+          Outlook is in beta. We may reset synced email, but never your contacts or notes.
         </p>
         {error && <p className="mb-4 text-xs text-red-600">Couldn't load accounts: {error}</p>}
         {accounts === undefined ? (

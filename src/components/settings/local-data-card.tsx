@@ -10,6 +10,8 @@ import { DetailRow } from './detail-row';
 import { RestoreDialog } from './restore-dialog';
 import { useLocalData } from './use-local-data';
 
+const DATA_FOLDER = '~/Library/Application Support/com.tundraspace.crm.imessage-agent';
+
 export function LocalDataCard() {
   const capabilities = useAppStore((s) => s.capabilities);
   const { status, refresh } = useLocalData();
@@ -29,6 +31,7 @@ export function LocalDataCard() {
           }
         />
         <DetailRow label="Search model" value={megabytes(status.modelBytes)} />
+        <DetailRow label="Folder" value={DATA_FOLDER} />
       </div>
       <div className="mt-3 border-t border-neutral-100 pt-3">
         <div className="flex items-start gap-2">
@@ -38,8 +41,7 @@ export function LocalDataCard() {
           </Button>
         </div>
         <p className="mt-1.5 text-xs text-neutral-400">
-          A backup lets you skip rebuilding the message database. It only works with this Mac's
-          Messages history. It isn't encrypted, so anyone with the file can read your messages.
+          Backups aren't encrypted. Anyone with the file can read your messages.
         </p>
       </div>
       <div className="mt-3 border-t border-neutral-100 pt-3">
@@ -52,7 +54,7 @@ export function LocalDataCard() {
         </Button>
         <p className="mt-1.5 text-xs text-neutral-400">
           {capabilities.uninstall
-            ? 'Dragging the app to the Trash leaves the message database and search model behind.'
+            ? 'Dragging the app to the Trash leaves this data behind.'
             : 'Unavailable in dev builds, which have no app to remove.'}
         </p>
       </div>

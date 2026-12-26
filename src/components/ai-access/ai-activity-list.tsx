@@ -47,9 +47,7 @@ export function AiActivityList() {
     <div className="rounded-xl border border-neutral-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-neutral-900">Recent AI access</h2>
       {entries && entries.length === 0 && (
-        <p className="mt-1.5 text-xs text-neutral-400">
-          Nothing yet. Each time your AI reads from this Mac, it shows up here.
-        </p>
+        <p className="mt-1.5 text-xs text-neutral-400">Nothing yet.</p>
       )}
       {entries && entries.length > 0 && (
         <ul

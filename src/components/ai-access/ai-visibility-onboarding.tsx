@@ -31,9 +31,6 @@ export function AiVisibilityOnboarding() {
       <div className="flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto p-8">
         <div className="w-full max-w-xl rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
           <h1 className="text-base font-semibold text-neutral-900">Choose what your AI can read</h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">
-            When your AI asks about your messages, this Mac sends back only what you allow here.
-          </p>
 
           <AiVisibilityRadioGroup
             value={visibility}
@@ -54,7 +51,7 @@ export function AiVisibilityOnboarding() {
           </div>
 
           <p className="mt-5 border-t border-neutral-200 pt-4 text-xs text-neutral-500">
-            Change this or pause your AI anytime in AI Access. You can also hide individual chats.
+            Change this anytime in AI Access.
           </p>
 
           {error && (

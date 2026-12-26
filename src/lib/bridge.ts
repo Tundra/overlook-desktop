@@ -149,8 +149,6 @@ export function cancelPairing(): Promise<boolean> {
 export interface LocalDataStatus {
   /** `null` when the database is there but can't be read. */
   messages: number | null;
-  /** Search passages, which take most of the time to rebuild. */
-  passages: number;
   databaseBytes: number;
   modelBytes: number;
 }

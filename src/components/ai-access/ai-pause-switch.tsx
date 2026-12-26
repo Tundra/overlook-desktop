@@ -26,9 +26,7 @@ export function AiPauseSwitch() {
         isDisabled={saving}
         onChange={(next) => void toggle(next)}
       />
-      <p className="mt-1.5 text-xs text-neutral-400">
-        Stops your AI from reading messages on this Mac or in the cloud copy. Also in the menu bar.
-      </p>
+      <p className="mt-1.5 text-xs text-neutral-400">Applies to this Mac and the cloud copy.</p>
       <AccessError />
     </div>
   );
