@@ -243,6 +243,24 @@ fn a_rebuilt_store_has_a_new_epoch_and_starts_from_zero() {
     assert_eq!(after.head, 0);
 }
 
+#[test]
+fn a_reset_feed_forgets_its_items_and_starts_a_new_epoch() {
+    let (store, _dir) = empty_store();
+    reconcile(&store, &[("a", json!(1)), ("b", json!(2))]);
+    reconcile(&store, &[("a", json!(1))]);
+    let before = store.read(|conn| feed::head(conn, TEST_FEED)).unwrap();
+    assert_eq!(log(&store), [entry("a", 1, false), entry("b", 3, true)]);
+
+    store.write(feed::reset).expect("reset");
+
+    let after = store.read(|conn| feed::head(conn, TEST_FEED)).unwrap();
+    assert_ne!(after.epoch, before.epoch);
+    assert_eq!(after.head, 0);
+    assert_eq!(log(&store), []);
+    reconcile(&store, &[("c", json!(3))]);
+    assert_eq!(log(&store), [entry("c", 1, false)]);
+}
+
 /// Ada and Bob direct, the book club and the ski trip as groups.
 fn chat_store() -> (Arc<Store>, TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");

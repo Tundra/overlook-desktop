@@ -122,6 +122,19 @@ pub fn reconcile(
     })
 }
 
+/// For a new account: what the feeds held for the last one is not sent again, even as removals.
+pub fn reset(conn: &mut Connection) -> Result<(), StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM feed_item", [])?;
+    tx.execute(
+        "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = ?1",
+        [META_FEED_EPOCH],
+    )?;
+    tx.execute("UPDATE meta SET value = 0 WHERE key = ?1", [META_FEED_REV])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn head(conn: &Connection, feed: &str) -> Result<FeedHead, StoreError> {
     Ok(FeedHead {
         epoch: epoch(conn)?,

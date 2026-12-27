@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::private_fs;
 use crate::server;
@@ -32,6 +33,8 @@ pub struct AgentState {
     pub device_id: Option<String>,
     /// Signed-in user, fetched from `/api/device/me` after pairing.
     pub account: Option<AccountInfo>,
+    /// [`account_fingerprint`] of who last signed in here. Outlives signing out.
+    pub last_account: Option<String>,
     /// Last acked chat.db ROWID for the ongoing drain. `None` until the first
     /// tick initializes it to the current max, so a fresh pairing never
     /// uploads the whole history through the ongoing path.
@@ -171,8 +174,7 @@ pub fn forget_chunk_acks(state: &mut AgentState, chats: Option<&[String]>) {
     state.chunk_acks_generation = state.chunk_acks_generation.wrapping_add(1);
 }
 
-/// What unpairing keeps: this Mac's own preferences. Pairing state, upload progress and the
-/// acknowledged access marker go, so a new pairing starts clean and pushes its settings again.
+/// Keeps the settings and whose they are, for [`signed_in`]; a new pairing starts clean otherwise.
 pub fn unpaired(state: &mut AgentState) -> AgentState {
     AgentState {
         autostart_declined: state.autostart_declined,
@@ -181,8 +183,32 @@ pub fn unpaired(state: &mut AgentState) -> AgentState {
         ai_visibility: state.ai_visibility,
         ai_visibility_chosen: state.ai_visibility_chosen,
         ai_hidden_chat_guids: std::mem::take(&mut state.ai_hidden_chat_guids),
+        last_account: state.last_account.take(),
         ..Default::default()
     }
+}
+
+/// Tells accounts apart after signing out, without keeping the account itself.
+pub fn account_fingerprint(server_url: &str, account_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(server_url.as_bytes());
+    hasher.update([0]);
+    hasher.update(account_id.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// True when the settings were reset, because another account signed in.
+pub fn signed_in(state: &mut AgentState, fingerprint: Option<String>) -> bool {
+    let same = fingerprint.is_some() && state.last_account == fingerprint;
+    if !same {
+        state.ai_paused = false;
+        state.ai_visibility = AiVisibility::default();
+        state.ai_visibility_chosen = false;
+        state.ai_hidden_chat_guids.clear();
+        state.cloud_storage = false;
+    }
+    state.last_account = fingerprint;
+    !same
 }
 
 /// Signs out an install whose stored address is no longer accepted, so its token goes nowhere.
@@ -542,6 +568,84 @@ mod tests {
         assert!(reset.ai_paused);
         assert!(reset.ai_visibility_chosen, "signing in again does not ask");
         assert_eq!(reset.ai_hidden_chat_guids, ["g"]);
+    }
+
+    fn fingerprint(account_id: &str) -> String {
+        account_fingerprint("https://overlook.sh", account_id)
+    }
+
+    fn signed_out(last_account: Option<String>) -> AgentState {
+        unpaired(&mut AgentState {
+            last_account,
+            autostart_declined: true,
+            pause_indexing_on_battery: true,
+            ai_paused: true,
+            ai_visibility: AiVisibility::OverlookOnly,
+            ai_visibility_chosen: true,
+            ai_hidden_chat_guids: vec!["g".into()],
+            ..AgentState::default()
+        })
+    }
+
+    #[test]
+    fn a_fingerprint_names_one_account_on_one_server() {
+        let ada = account_fingerprint("https://overlook.sh", "ada");
+        assert_eq!(ada.len(), 64);
+        assert_eq!(ada, ada.to_lowercase());
+        assert_ne!(ada, account_fingerprint("https://overlook.sh", "bob"));
+        assert_ne!(ada, account_fingerprint("https://example.com", "ada"));
+    }
+
+    #[test]
+    fn the_same_account_keeps_its_settings() {
+        let mut state = signed_out(Some(fingerprint("ada")));
+        assert_eq!(
+            state.last_account,
+            Some(fingerprint("ada")),
+            "kept by unpairing"
+        );
+
+        assert!(!signed_in(&mut state, Some(fingerprint("ada"))));
+        assert!(state.ai_paused && state.ai_visibility_chosen);
+        assert_eq!(state.ai_visibility, AiVisibility::OverlookOnly);
+        assert_eq!(state.ai_hidden_chat_guids, ["g"]);
+        assert!(state.autostart_declined && state.pause_indexing_on_battery);
+        assert_eq!(state.last_account, Some(fingerprint("ada")));
+    }
+
+    #[test]
+    fn any_other_sign_in_resets_the_account_settings() {
+        for (last, new) in [
+            (Some(fingerprint("ada")), Some(fingerprint("bob"))),
+            (None, Some(fingerprint("bob"))),
+            (Some(fingerprint("ada")), None),
+            (None, None),
+        ] {
+            let mut state = signed_out(last);
+            state.cloud_storage = true;
+            assert!(signed_in(&mut state, new.clone()));
+            assert!(!state.cloud_storage, "left on by a revoked sign-in");
+            assert!(!state.ai_paused);
+            assert!(!state.ai_visibility_chosen);
+            assert_eq!(state.ai_visibility, AiVisibility::default());
+            assert_eq!(state.ai_hidden_chat_guids, Vec::<String>::new());
+            assert!(state.autostart_declined && state.pause_indexing_on_battery);
+            assert_eq!(state.last_account, new);
+        }
+    }
+
+    #[test]
+    fn the_account_id_is_read_but_never_saved() {
+        let account: AccountInfo =
+            serde_json::from_str(r#"{"id":"u1","name":"Ada","email":"a@b.c"}"#).unwrap();
+        assert_eq!(account.id.as_deref(), Some("u1"));
+        assert_eq!(
+            serde_json::to_value(&account).unwrap(),
+            serde_json::json!({ "name": "Ada", "email": "a@b.c" })
+        );
+        let without: AccountInfo =
+            serde_json::from_str(r#"{"name":"Ada","email":"a@b.c"}"#).unwrap();
+        assert_eq!(without.id, None);
     }
 
     #[test]

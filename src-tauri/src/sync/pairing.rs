@@ -1,16 +1,18 @@
 //! Device-flow pairing: request a code, send the user to the server to approve,
 //! poll for the session token, then trade it for a long-lived device token.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::activity::ActivityLog;
 use crate::chatdb;
 use crate::platform;
 use crate::server;
-use crate::state::{forget_chunk_acks, StateStore};
+use crate::state::{account_fingerprint, forget_chunk_acks, signed_in, StateStore};
+use crate::store::{feed, Store};
 use crate::sync::api::{CrmClient, DeviceCodeResponse, TokenPoll};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -180,8 +182,14 @@ fn register(
         .and_then(|conn| chatdb::sync_queries::max_message_row_id(&conn))
         .ok();
 
+    let fingerprint = account
+        .id
+        .as_deref()
+        .map(|id| account_fingerprint(&pending.server_url, id));
+    let mut reset = false;
     let store = app.state::<StateStore>();
     store.update(|s| {
+        reset = signed_in(s, fingerprint);
         s.server_url = Some(pending.server_url.clone());
         s.device_token = Some(registered.token.clone());
         s.device_id = Some(registered.device_id.clone());
@@ -199,6 +207,14 @@ fn register(
         s.access_unknown = true;
         s.cloud_storage_picked = false;
     });
+    if reset {
+        if let Err(error) = app.state::<ActivityLog>().clear() {
+            eprintln!("could not delete the AI activity: {error}");
+        }
+        if let Err(error) = app.state::<Arc<Store>>().write(feed::reset) {
+            eprintln!("could not reset the feeds: {error}");
+        }
+    }
 
     Ok(())
 }

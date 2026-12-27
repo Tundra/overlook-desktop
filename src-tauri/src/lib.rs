@@ -257,7 +257,8 @@ async fn pairing_wait(app: AppHandle) -> CommandResult<BridgeStatus> {
         s.error = None;
     });
     sync::request_sync(&app);
-    link::reconnect(&app);
+    // Also reconnects. Signing in may have reset the pause the menu bar shows.
+    link::show_ai_paused(&app, app.state::<StateStore>().get().ai_paused);
     Ok(bridge_status_snapshot(&app))
 }
 

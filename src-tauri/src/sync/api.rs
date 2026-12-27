@@ -208,6 +208,9 @@ pub struct RegisterResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountInfo {
+    /// Only for the fingerprint: never saved or shown.
+    #[serde(default, skip_serializing)]
+    pub id: Option<String>,
     pub name: String,
     pub email: String,
 }

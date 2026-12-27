@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "crm-desktop"
-version = "0.25.2"
+version = "0.25.3"
 dependencies = [
  "dirs 5.0.1",
  "futures-util",
