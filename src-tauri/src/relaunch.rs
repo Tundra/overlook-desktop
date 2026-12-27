@@ -3,7 +3,7 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::state::{AgentState, Relaunch, StateStore};
+use crate::state::{AppState, Relaunch, StateStore};
 use crate::sync::pairing::APP_VERSION;
 
 /// An older record is from a restart that never finished.
@@ -46,7 +46,7 @@ fn now() -> i64 {
 }
 
 /// The user's restart wins if a background one comes at the same time.
-fn record(state: &mut AgentState, show_window: bool) {
+fn record(state: &mut AppState, show_window: bool) {
     let already_shown = state.relaunch.as_ref().is_some_and(|r| r.show_window);
     state.relaunch = Some(Relaunch {
         show_window: show_window || already_shown,
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_background_restart_does_not_hide_one_by_the_user() {
-        let mut state = AgentState::default();
+        let mut state = AppState::default();
         record(&mut state, true);
         record(&mut state, false);
         assert!(state.relaunch.is_some_and(|r| r.show_window));
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_record_from_another_version_does_not_reset_the_state() {
-        let state: AgentState =
+        let state: AppState =
             serde_json::from_str(r#"{"deviceToken":"t","relaunch":{"unknown":1}}"#).expect("state");
         assert_eq!(state.device_token.as_deref(), Some("t"));
     }

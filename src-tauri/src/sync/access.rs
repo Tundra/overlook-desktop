@@ -6,9 +6,9 @@ use std::sync::{Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 
-use super::api::{AccessError, CrmClient, DeviceAccess, DeviceAccessResponse};
+use super::api::{AccessError, DeviceAccess, DeviceAccessResponse, ServerClient};
 use crate::rules::Rules;
-use crate::state::{forget_chunk_acks, AgentState, StateStore};
+use crate::state::{forget_chunk_acks, AppState, StateStore};
 use crate::store::{Store, StoreError};
 
 pub const MAX_HIDDEN: usize = 5000;
@@ -29,7 +29,7 @@ pub enum Pushed {
 /// Only hidden chats that are also added: the server never learns about the others. One it already
 /// has a conversation for counts even if this Mac doesn't have the chat, or the server would show it
 /// again. Left out until this Mac knows who is added.
-pub fn payload(state: &AgentState, store: &Store) -> Result<DeviceAccess, StoreError> {
+pub fn payload(state: &AppState, store: &Store) -> Result<DeviceAccess, StoreError> {
     let hidden_chat_guids = if state.tracked_handles_hash.is_none() {
         None
     } else if state.ai_hidden_chat_guids.is_empty() {
@@ -145,7 +145,7 @@ fn send(
     token: &str,
     access: &DeviceAccess,
 ) -> Result<DeviceAccessResponse, AccessError> {
-    let result = CrmClient::new(server_url)
+    let result = ServerClient::new(server_url)
         .map_err(AccessError::Server)
         .and_then(|client| client.set_access(token, access));
     if result == Err(AccessError::NotActiveDevice) {
@@ -162,12 +162,12 @@ fn send(
     result
 }
 
-fn credentials(state: &AgentState) -> Option<(String, String)> {
+fn credentials(state: &AppState) -> Option<(String, String)> {
     state.server_url.clone().zip(state.device_token.clone())
 }
 
 /// A pause or a hidden chat on either side stays: taking over an account must not open anything up.
-fn adopt(state: &mut AgentState, answer: DeviceAccessResponse) {
+fn adopt(state: &mut AppState, answer: DeviceAccessResponse) {
     state.access_unknown = false;
     state.adoptions += 1;
     // Another Mac may have added people since; until the list is current, the feeds and the hidden
@@ -189,13 +189,13 @@ fn adopt(state: &mut AgentState, answer: DeviceAccessResponse) {
 
 /// Forgets upload progress too: the server has no copy, so turning it back on must upload the history
 /// and the search index again.
-fn turn_cloud_storage_off(state: &mut AgentState) {
+fn turn_cloud_storage_off(state: &mut AppState) {
     state.cloud_storage = false;
     state.cloud_storage_picked = false;
     forget_uploaded(state);
 }
 
-fn forget_uploaded(state: &mut AgentState) {
+fn forget_uploaded(state: &mut AppState) {
     state.backfill.clear();
     forget_chunk_acks(state, None);
 }

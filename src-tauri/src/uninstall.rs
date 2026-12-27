@@ -105,7 +105,7 @@ fn remove_data(app: &AppHandle, removal: Removal) -> Result<(), String> {
     let removed = local_data::remove_files(&store, &app.state::<ActivityLog>(), &data, removal)
         .and_then(|()| {
             if removal.is_everything() {
-                data.remove_leftover().map_err(|e| e.to_string())?;
+                data.remove_old_state().map_err(|e| e.to_string())?;
                 app.state::<StateStore>()
                     .remove()
                     .map_err(|e| e.to_string())?;
@@ -182,12 +182,12 @@ mod tests {
 
     #[test]
     fn finds_the_bundle_around_the_executable() {
-        let installed = Path::new("/Applications/Overlook.app/Contents/MacOS/crm-desktop");
+        let installed = Path::new("/Applications/Overlook.app/Contents/MacOS/overlook");
         assert_eq!(
             bundle_of(installed),
             Some(PathBuf::from("/Applications/Overlook.app"))
         );
-        assert_eq!(bundle_of(Path::new("/src/target/debug/crm-desktop")), None);
+        assert_eq!(bundle_of(Path::new("/src/target/debug/overlook")), None);
     }
 
     #[test]

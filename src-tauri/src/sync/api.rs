@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::server;
 
-pub const CLIENT_ID: &str = "imessage-agent";
+pub const CLIENT_ID: &str = "overlook-mac";
 
 pub const REVOKED_ERROR: &str = "device token revoked — reconnect to Overlook";
 
@@ -275,12 +275,12 @@ pub enum AccessError {
     Local(String),
 }
 
-pub struct CrmClient {
+pub struct ServerClient {
     http: reqwest::blocking::Client,
     base: String,
 }
 
-impl CrmClient {
+impl ServerClient {
     pub fn new(base_url: &str) -> Result<Self, String> {
         Ok(Self {
             http: server::http_client(Duration::from_secs(30)).map_err(|e| e.to_string())?,

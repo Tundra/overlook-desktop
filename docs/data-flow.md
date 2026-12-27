@@ -29,22 +29,22 @@ This describes the code in this repository. Each claim names the file it comes f
 
 ## What it stores on your Mac
 
-Everything is in `~/Library/Application Support/Overlook/`. Development builds use the `.dev` names. Before 0.25 the folder was called `com.tundraspace.crm.imessage-agent`; the app renames it when it starts, and keeps using the old one if macOS refuses (`data_dir.rs`).
+Everything is in `~/Library/Application Support/Overlook/`. Development builds use the `.dev` names (`data_dir.rs`).
 
 | File | Contents |
 | --- | --- |
 | `overlook.db` (`overlook.dev.db`), plus `-wal` and `-shm` | A copy of your message text, chats, and the names and handles in Contacts, with a word index and search vectors (`store/schema.rs`) |
-| `agent-state.json` (`agent-state.dev.json`) | Server address, device token, your account name and email, a fingerprint of the last signed-in account, settings, the people you added or hid, and upload progress (`state.rs`) |
+| `state.json` (`state.dev.json`) | Server address, device token, your account name and email, a fingerprint of the last signed-in account, settings, the people you added or hid, and upload progress (`state.rs`) |
 | `ai-activity.json` (`ai-activity.dev.json`) | The last 200 entries of "Recent AI access", including search queries (`activity.rs`) |
 | `models/` | The search model and a file recording which app version last warmed it up (`embed/model.rs`, `embed/supervisor.rs`) |
 
-- **These files are not encrypted by the app.** That includes the device token, which is plain text in `agent-state.json`. They are protected by your macOS account and by FileVault if you use it.
+- **These files are not encrypted by the app.** That includes the device token, which is plain text in `state.json`. They are protected by your macOS account and by FileVault if you use it.
 - The folder and the files in it are readable only by your macOS account; the app tightens older files when it starts (`data_dir.rs`, `private_fs.rs`). **Other programs running under your account can still read this copy, and macOS Full Disk Access protection does not cover it.**
 - **Deleted and edited messages can remain in `overlook.db`.** Edits, unsends and single deletions made after a message was indexed are not picked up (`store/ingest.rs`).
 - Signing out removes the device token, account and list of added people from this Mac, and unregisters it with the server (see "HTTP requests"). It asks whether to delete `overlook.db` (with the activity log) and the model too. What you do not tick stays. Your AI, battery and login item settings and the account fingerprint stay too (`local_data.rs`; `state.rs`, `unpaired`).
 - **Only the same account gets its AI settings back.** If another account signs in, they reset: AI access is not paused, no chat is hidden, and "Recent AI access" is cleared. Then the new account's own pause and hidden chats apply. The app also asks again which chats AI can see. The list of chats kept for the server (see "Chat facts for people you added") starts empty, so the server is not told which chats the last account had. The message index, the search model, and the login item and battery settings stay, because they belong to this Mac (`state.rs`, `signed_in`; `sync/pairing.rs`).
 - The app recognizes your account by the fingerprint: a one-way hash (SHA-256) of the server address and your account ID. The ID itself is not saved. If the server sends no ID, no fingerprint is saved, and the next sign-in resets the settings.
-- "Uninstall Overlook…", in Settings and the menu bar, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file, anything an older version left in the old data folder, and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
+- "Uninstall Overlook…", in Settings and the menu bar, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
 - "Back up…" writes a copy of `overlook.db` to a file you choose. **The backup is not encrypted.** It holds your messages, and no token or settings. "Restore…" checks that the file was made from this Mac's Messages history before it replaces `overlook.db` (`store/backup.rs`).
 - After you first sign in, the app adds a login item so it starts with your Mac. You can turn that off in Settings (`autostart.rs`).
 
@@ -53,10 +53,10 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 | Destination | When | What for |
 | --- | --- | --- |
 | Your Overlook server, `https://overlook.sh` in release builds | From sign-in on | Everything under "The link" and "HTTP requests" below |
-| `overlook.sh/download/desktop-latest.json`, then `crm.tundraspace.com/download/desktop-latest.json` if the first gives no usable answer | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
+| `overlook.sh/download/desktop-latest.json` | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
-`crm.tundraspace.com` is Overlook's previous domain. The server URL is set when the app is built. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
+The server URL is set when the app is built. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
 
 Requests to the server follow a redirect only within the same scheme, host and port, so the device token and your data are not passed on to another site (`server.rs`). The link does not follow redirects.
 

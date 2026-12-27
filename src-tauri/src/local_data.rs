@@ -314,7 +314,7 @@ pub fn unpair(app: &AppHandle) -> Option<(String, String)> {
 
 /// Whether the server knows this Mac is gone.
 pub fn unregister(server_url: &str, token: &str) -> bool {
-    sync::api::CrmClient::new(server_url)
+    sync::api::ServerClient::new(server_url)
         .and_then(|client| client.unregister(token))
         .is_ok()
 }

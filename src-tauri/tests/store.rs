@@ -1,12 +1,12 @@
 //! Local store ingest and queries, against a synthetic `chat.db`
 //! (same rationale as `tests/queries.rs`).
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::chatdb::time::iso_from_unix_ms;
-use crm_desktop_lib::store::query::{
+use overlook_lib::addressbook::Names;
+use overlook_lib::chatdb::time::iso_from_unix_ms;
+use overlook_lib::store::query::{
     self, Attachment, Chat, DirectoryQuery, GrepQuery, GrepResult, Message, Participant, TimeRange,
 };
-use crm_desktop_lib::store::{chunk, feed, IngestOutcome, Store};
+use overlook_lib::store::{chunk, feed, IngestOutcome, Store};
 use rusqlite::Connection;
 use tempfile::TempDir;
 

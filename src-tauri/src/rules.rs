@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use crate::chatdb::handle;
 use crate::chatdb::sync_queries::ChatSummary;
 use crate::link::access::Visible;
-use crate::state::{AgentState, AiVisibility};
+use crate::state::{AiVisibility, AppState};
 use crate::store::query::{self, Chat};
 use crate::store::StoreError;
 
@@ -116,7 +116,7 @@ impl Verdict {
 pub type Verdicts = HashMap<String, Verdict>;
 
 impl Rules {
-    pub fn from_state(state: &AgentState) -> Self {
+    pub fn from_state(state: &AppState) -> Self {
         let normalized =
             |handles: &[String]| handles.iter().map(|h| handle::normalize(h)).collect();
         let set = |guids: &[String]| guids.iter().cloned().collect();

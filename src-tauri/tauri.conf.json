@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Overlook",
-  "mainBinaryName": "crm-desktop",
-  "version": "0.26.0",
-  "identifier": "com.tundraspace.crm.imessage-agent",
+  "mainBinaryName": "overlook",
+  "version": "0.27.0",
+  "identifier": "sh.overlook.desktop",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -47,10 +47,7 @@
     "updater": {
       "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYzMDVBRTJCRTk5QjEzOTMKUldTVEU1dnBLNjRGWStvUndnWXBlQUttVVhPdXRQb3k1TUlNcWdOK2pIdVVWMEpvdzF1QzRMVDYK",
-      "endpoints": [
-        "https://overlook.sh/download/desktop-latest.json",
-        "https://crm.tundraspace.com/download/desktop-latest.json"
-      ]
+      "endpoints": ["https://overlook.sh/download/desktop-latest.json"]
     }
   }
 }

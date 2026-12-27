@@ -7,17 +7,17 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::people::api::{
+use overlook_lib::addressbook::Names;
+use overlook_lib::people::api::{
     AddAction, AddChat, AddResponse, Candidate, PeopleClient, PeopleErrorKind, Tracked,
 };
-use crm_desktop_lib::people::{
+use overlook_lib::people::{
     self, apply_tracked, mark_added, mark_person_hidden, HiddenChat, PeopleQuery, Person,
     PersonState,
 };
-use crm_desktop_lib::rules::Rules;
-use crm_desktop_lib::state::AgentState;
-use crm_desktop_lib::store::Store;
+use overlook_lib::rules::Rules;
+use overlook_lib::state::AppState;
+use overlook_lib::store::Store;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -237,7 +237,7 @@ fn marking_added_uses_the_same_keys_as_tracking() {
             .expect("chat exists")
     };
 
-    let mut state = AgentState::default();
+    let mut state = AppState::default();
     mark_added(&mut state, &chat(ADA_SMS));
     mark_added(&mut state, &chat(ADA));
     assert_eq!(state.tracked_handles, ["+15551234567"], "deduplicated");
@@ -535,7 +535,7 @@ fn add_group_sends_participants_and_parses_connection_ids() {
         handle: "chat999".into(),
         contact_name: None,
         display_name: Some("Weekend Plans".into()),
-        participants: vec![crm_desktop_lib::store::query::Participant {
+        participants: vec![overlook_lib::store::query::Participant {
             handle: "+15559876543".into(),
             contact_name: Some("Grace Hopper".into()),
         }],

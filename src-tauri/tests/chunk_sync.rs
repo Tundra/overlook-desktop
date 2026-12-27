@@ -6,18 +6,18 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::chatdb::sync_queries::list_chat_summaries;
-use crm_desktop_lib::embed::{DIMENSIONS, MODEL_ID};
-use crm_desktop_lib::feeds::forget_uploads;
-use crm_desktop_lib::rules::ChatFacts;
-use crm_desktop_lib::state::{forget_chunk_acks, StateStore};
-use crm_desktop_lib::store::{chunk, Store};
-use crm_desktop_lib::sync::access::set_cloud_storage;
-use crm_desktop_lib::sync::api::{
+use overlook_lib::addressbook::Names;
+use overlook_lib::chatdb::sync_queries::list_chat_summaries;
+use overlook_lib::embed::{DIMENSIONS, MODEL_ID};
+use overlook_lib::feeds::forget_uploads;
+use overlook_lib::rules::ChatFacts;
+use overlook_lib::state::{forget_chunk_acks, StateStore};
+use overlook_lib::store::{chunk, Store};
+use overlook_lib::sync::access::set_cloud_storage;
+use overlook_lib::sync::api::{
     ChunkChatResult, ChunkManifestRequest, ChunkSyncError, ChunkSyncResponse, ChunkUploadRequest,
 };
-use crm_desktop_lib::sync::chunks::{self, ChunkCache, ChunkPass, ChunkServer};
+use overlook_lib::sync::chunks::{self, ChunkCache, ChunkPass, ChunkServer};
 use rusqlite::Connection;
 use tempfile::TempDir;
 

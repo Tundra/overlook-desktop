@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::chatdb::{self, queries};
+use overlook_lib::addressbook::Names;
+use overlook_lib::chatdb::{self, queries};
 use rusqlite::Connection;
 
 fn write_fixture(path: &Path) {

@@ -5,11 +5,11 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::state::{self, StateStore, BACKFILL_DONE};
-use crm_desktop_lib::store::Store;
-use crm_desktop_lib::sync::access::{self, Pushed};
-use crm_desktop_lib::sync::api::AccessError;
+use overlook_lib::addressbook::Names;
+use overlook_lib::state::{self, StateStore, BACKFILL_DONE};
+use overlook_lib::store::Store;
+use overlook_lib::sync::access::{self, Pushed};
+use overlook_lib::sync::api::AccessError;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

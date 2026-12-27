@@ -7,16 +7,16 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::feeds::{self, IMESSAGE_STATS};
-use crm_desktop_lib::link::methods::StoreHandler;
-use crm_desktop_lib::link::session::{self, Handler, Signals, Timing};
-use crm_desktop_lib::people::TrackedChange;
-use crm_desktop_lib::rules::Rules;
-use crm_desktop_lib::state::{AgentState, StateStore, BACKFILL_DONE};
-use crm_desktop_lib::store::feed::{self, FeedPage};
-use crm_desktop_lib::store::Store;
 use futures_util::{SinkExt, StreamExt};
+use overlook_lib::addressbook::Names;
+use overlook_lib::feeds::{self, IMESSAGE_STATS};
+use overlook_lib::link::methods::StoreHandler;
+use overlook_lib::link::session::{self, Handler, Signals, Timing};
+use overlook_lib::people::TrackedChange;
+use overlook_lib::rules::Rules;
+use overlook_lib::state::{AppState, StateStore, BACKFILL_DONE};
+use overlook_lib::store::feed::{self, FeedPage};
+use overlook_lib::store::Store;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
@@ -870,7 +870,7 @@ async fn hello_goes_out_while_an_ingest_holds_the_store() {
 fn signing_in_again_removes_nothing_before_the_added_people_are_known() {
     let (store, dir) = chat_store();
     let state = paired_state(&dir, "http://127.0.0.1:9");
-    let added = |s: &mut AgentState| {
+    let added = |s: &mut AppState| {
         s.tracked_handles = vec!["+15551234567".into()];
         s.tracked_handles_hash = Some("h".into());
     };
@@ -891,7 +891,7 @@ fn signing_in_again_removes_nothing_before_the_added_people_are_known() {
             .with_rules(move || Rules::from_state(&state.get()))
             .with_tombstoned(|keys| assert_eq!(keys, Vec::<String>::new()))
     };
-    for settle in [|_: &mut AgentState| {}, added] {
+    for settle in [|_: &mut AppState| {}, added] {
         state.update(settle);
         handler.reconcile_feeds();
         assert!(!feeds::reconcile_state(&state, &store).unwrap());

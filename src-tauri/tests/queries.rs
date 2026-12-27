@@ -5,8 +5,8 @@
 //! deterministic and CI-runnable. The schema mirrors the subset of the real
 //! `chat.db` that `queries.rs` touches.
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::chatdb::queries::{list_conversations, list_messages};
+use overlook_lib::addressbook::Names;
+use overlook_lib::chatdb::queries::{list_conversations, list_messages};
 use rusqlite::Connection;
 
 const APPLE_EPOCH_OFFSET_MS: i64 = 978_307_200_000;

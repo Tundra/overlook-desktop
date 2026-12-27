@@ -1,7 +1,7 @@
-//! Integration tests for the CRM sync reads, against a synthetic `chat.db`
+//! Integration tests for the sync reads, against a synthetic `chat.db`
 //! (same rationale as `tests/queries.rs`).
 
-use crm_desktop_lib::chatdb::sync_queries::{
+use overlook_lib::chatdb::sync_queries::{
     last_message_preview, list_chat_summaries, list_messages_after,
 };
 use rusqlite::Connection;
@@ -133,7 +133,7 @@ fn attachment_metadata_rides_along_and_placeholder_is_stripped() {
 /// A message that lands in chat.db while an upload request is in flight must be read next time.
 #[test]
 fn the_live_drain_keeps_a_message_that_arrived_during_the_request() {
-    use crm_desktop_lib::sync::next_watermark;
+    use overlook_lib::sync::next_watermark;
 
     let conn = fixture();
     let page = list_messages_after(&conn, 0, 500).expect("page");
@@ -156,7 +156,7 @@ fn the_live_drain_keeps_a_message_that_arrived_during_the_request() {
 
 #[test]
 fn a_message_not_yet_joined_to_its_chat_is_read_once_it_is() {
-    use crm_desktop_lib::sync::next_watermark;
+    use overlook_lib::sync::next_watermark;
 
     let conn = fixture();
     conn.execute(

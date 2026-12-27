@@ -61,11 +61,11 @@ test('commands with a key in them pass it on unchanged', () => {
 });
 
 test('a plain address and key keep the form that every shell reads', () => {
-  expect(claudeCodeCommand('https://overlook.sh/api/mcp', 'crm_key')).toBe(
-    'claude mcp add --transport http --scope user overlook https://overlook.sh/api/mcp --header "Authorization: Bearer crm_key"',
+  expect(claudeCodeCommand('https://overlook.sh/api/mcp', 'overlook_key')).toBe(
+    'claude mcp add --transport http --scope user overlook https://overlook.sh/api/mcp --header "Authorization: Bearer overlook_key"',
   );
   expect(shellQuote('http://[::1]:3002/api/mcp')).toBe('"http://[::1]:3002/api/mcp"');
-  expect(bash(`claude ${shellQuote('http://[::1]:3002/~crm/api/mcp')}`)).toEqual([
-    'http://[::1]:3002/~crm/api/mcp',
+  expect(bash(`claude ${shellQuote('http://[::1]:3002/~app/api/mcp')}`)).toEqual([
+    'http://[::1]:3002/~app/api/mcp',
   ]);
 });

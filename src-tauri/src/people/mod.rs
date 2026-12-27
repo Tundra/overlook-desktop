@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use crate::activity::ActivityEntry;
 use crate::chatdb::handle;
 use crate::rules::{self, ChatFacts, Rules, Verdict};
-use crate::state::{self, AgentState, StateStore};
+use crate::state::{self, AppState, StateStore};
 use crate::store::query::{self, Chat, DirectoryQuery};
 use crate::store::{Store, StoreError};
 use crate::{feeds, link, sync};
@@ -204,7 +204,7 @@ pub fn find_chat(conn: &Connection, chat_guid: &str) -> Result<Option<Chat>, Sto
 
 /// Marks the chat added before the server's list arrives, so the badge flips even
 /// if that refresh fails; the next refresh or sync replaces it.
-pub fn mark_added(state: &mut AgentState, chat: &Chat) {
+pub fn mark_added(state: &mut AppState, chat: &Chat) {
     let (list, key) = if chat.is_group {
         (&mut state.tracked_chat_guids, chat.chat_guid.clone())
     } else {
@@ -216,7 +216,7 @@ pub fn mark_added(state: &mut AgentState, chat: &Chat) {
 }
 
 /// Like [`mark_added`]: holds until the server's list arrives.
-pub fn mark_person_hidden(state: &mut AgentState, chat: &Chat, hidden: bool) {
+pub fn mark_person_hidden(state: &mut AppState, chat: &Chat, hidden: bool) {
     let person = handle::normalize(&chat.handle);
     state.hidden_handles.retain(|handle| *handle != person);
     if hidden {
@@ -224,7 +224,7 @@ pub fn mark_person_hidden(state: &mut AgentState, chat: &Chat, hidden: bool) {
     }
 }
 
-pub fn apply_tracked(state: &mut AgentState, tracked: Tracked) {
+pub fn apply_tracked(state: &mut AppState, tracked: Tracked) {
     state.tracked_handles = tracked.handles;
     state.tracked_chat_guids = tracked.chat_guids;
     state.hidden_handles = tracked.hidden_handles;
@@ -250,7 +250,7 @@ impl TrackedChange {
 }
 
 /// Replaces the tracked set with the server's and says how it moved.
-pub fn replace_tracked(store: &StateStore, tracked: Tracked) -> (AgentState, TrackedChange) {
+pub fn replace_tracked(store: &StateStore, tracked: Tracked) -> (AppState, TrackedChange) {
     let mut change = TrackedChange::default();
     let updated = store.update(|s| {
         let before: HashSet<String> = s.tracked_handles.iter().cloned().collect();

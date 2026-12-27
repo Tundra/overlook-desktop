@@ -7,8 +7,6 @@ use reqwest::redirect::{Action, Attempt, Policy};
 use reqwest::Url;
 
 const MAX_REDIRECTS: usize = 5;
-const PREVIOUS: &str = "https://crm.tundraspace.com";
-const CURRENT: &str = "https://overlook.sh";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AddressError {
@@ -25,14 +23,7 @@ pub enum AddressError {
 /// Checks a server address and returns its one spelling, without a trailing slash.
 pub fn normalize(address: &str) -> Result<String, AddressError> {
     let url = parse(address)?;
-    let address = url.as_str().trim_end_matches('/');
-    // Device tokens from the previous domain are valid on the current one.
-    Ok(if address == PREVIOUS {
-        CURRENT
-    } else {
-        address
-    }
-    .to_owned())
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 fn parse(address: &str) -> Result<Url, AddressError> {
@@ -104,8 +95,8 @@ mod tests {
             ("https://overlook.sh", "https://overlook.sh"),
             (" https://Overlook.sh:443// ", "https://overlook.sh"),
             (
-                "https://example.com:8443/crm/",
-                "https://example.com:8443/crm",
+                "https://example.com:8443/app/",
+                "https://example.com:8443/app",
             ),
             ("http://localhost:3002", "http://localhost:3002"),
             ("http://127.0.0.1:3002/", "http://127.0.0.1:3002"),
@@ -152,8 +143,8 @@ mod tests {
             assert_eq!(normalize(address), Err(AddressError::Invalid), "{address}");
         }
         assert_eq!(
-            normalize("https://bücher.example/~crm_v2").as_deref(),
-            Ok("https://xn--bcher-kva.example/~crm_v2")
+            normalize("https://bücher.example/~app_v2").as_deref(),
+            Ok("https://xn--bcher-kva.example/~app_v2")
         );
     }
 
@@ -170,15 +161,6 @@ mod tests {
                 "{address}"
             );
         }
-    }
-
-    #[test]
-    fn the_previous_domain_becomes_the_current_one() {
-        assert_eq!(normalize(PREVIOUS).as_deref(), Ok(CURRENT));
-        assert_eq!(
-            normalize("https://CRM.tundraspace.com/").as_deref(),
-            Ok(CURRENT)
-        );
     }
 
     #[test]

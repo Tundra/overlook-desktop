@@ -1,4 +1,4 @@
-//! Persisted agent state: pairing credentials and sync bookkeeping.
+//! Persisted app state: pairing credentials and sync bookkeeping.
 //!
 //! A plain JSON file under the app data dir. The device token lives here in
 //! plaintext for now — Keychain storage is a planned follow-up. File modes keep
@@ -25,7 +25,7 @@ pub const STATE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct AgentState {
+pub struct AppState {
     #[serde(default = "StateVersion::legacy")]
     pub state_version: StateVersion,
     pub server_url: Option<String>,
@@ -43,9 +43,9 @@ pub struct AgentState {
     pub sent_chats: HashMap<String, String>,
     /// chat_guid -> highest ROWID backfilled so far (`BACKFILL_DONE` = complete).
     pub backfill: HashMap<String, i64>,
-    /// Normalized identity values (E.164 / lowercased email) tracked by the CRM.
+    /// Normalized identity values (E.164 / lowercased email) tracked by Overlook.
     pub tracked_handles: Vec<String>,
-    /// Chats the CRM holds a conversation for.
+    /// Chats Overlook holds a conversation for.
     pub tracked_chat_guids: Vec<String>,
     /// Handles of people the user hid from AI, normalized like `tracked_handles`.
     pub hidden_handles: Vec<String>,
@@ -60,7 +60,7 @@ pub struct AgentState {
     pub pause_indexing_on_battery: bool,
     /// Keeps the device link closed until the user resumes it.
     pub ai_paused: bool,
-    /// What the user picked; [`AgentState::effective_ai_visibility`] is what applies.
+    /// What the user picked; [`AppState::effective_ai_visibility`] is what applies.
     pub ai_visibility: AiVisibility,
     /// Until the user has picked, the narrower choice applies.
     pub ai_visibility_chosen: bool,
@@ -131,7 +131,7 @@ impl AiVisibility {
     }
 }
 
-impl AgentState {
+impl AppState {
     pub fn is_paired(&self) -> bool {
         self.server_url.is_some() && self.device_token.is_some()
     }
@@ -145,13 +145,13 @@ impl AgentState {
     }
 }
 
-pub fn choose_ai_visibility(state: &mut AgentState, visibility: AiVisibility) {
+pub fn choose_ai_visibility(state: &mut AppState, visibility: AiVisibility) {
     state.ai_visibility = visibility;
     state.ai_visibility_chosen = true;
 }
 
 /// `thread` is every chat of one conversation: a group can have several.
-pub fn set_chats_hidden(state: &mut AgentState, thread: &[String], hidden: bool) {
+pub fn set_chats_hidden(state: &mut AppState, thread: &[String], hidden: bool) {
     state
         .ai_hidden_chat_guids
         .retain(|guid| !thread.contains(guid));
@@ -162,7 +162,7 @@ pub fn set_chats_hidden(state: &mut AgentState, thread: &[String], hidden: bool)
 
 /// The server deleted those chats' search chunks, or all of them with `None`, so the next pass
 /// sends their manifests again.
-pub fn forget_chunk_acks(state: &mut AgentState, chats: Option<&[String]>) {
+pub fn forget_chunk_acks(state: &mut AppState, chats: Option<&[String]>) {
     match chats {
         Some(chats) => {
             for chat in chats {
@@ -175,8 +175,8 @@ pub fn forget_chunk_acks(state: &mut AgentState, chats: Option<&[String]>) {
 }
 
 /// Keeps the settings and whose they are, for [`signed_in`]; a new pairing starts clean otherwise.
-pub fn unpaired(state: &mut AgentState) -> AgentState {
-    AgentState {
+pub fn unpaired(state: &mut AppState) -> AppState {
+    AppState {
         autostart_declined: state.autostart_declined,
         pause_indexing_on_battery: state.pause_indexing_on_battery,
         ai_paused: state.ai_paused,
@@ -198,7 +198,7 @@ pub fn account_fingerprint(server_url: &str, account_id: &str) -> String {
 }
 
 /// True when the settings were reset, because another account signed in.
-pub fn signed_in(state: &mut AgentState, fingerprint: Option<String>) -> bool {
+pub fn signed_in(state: &mut AppState, fingerprint: Option<String>) -> bool {
     let same = fingerprint.is_some() && state.last_account == fingerprint;
     if !same {
         state.ai_paused = false;
@@ -212,7 +212,7 @@ pub fn signed_in(state: &mut AgentState, fingerprint: Option<String>) -> bool {
 }
 
 /// Signs out an install whose stored address is no longer accepted, so its token goes nowhere.
-fn check_server_url(state: &mut AgentState) -> bool {
+fn check_server_url(state: &mut AppState) -> bool {
     let Some(stored) = state.server_url.as_deref() else {
         return false;
     };
@@ -228,7 +228,7 @@ fn check_server_url(state: &mut AgentState) -> bool {
 }
 
 /// Returns whether anything changed.
-fn migrate(state: &mut AgentState) -> bool {
+fn migrate(state: &mut AppState) -> bool {
     let from = state.state_version.0;
     if from >= STATE_VERSION {
         return false;
@@ -251,14 +251,14 @@ fn migrate(state: &mut AgentState) -> bool {
 
 pub struct StateStore {
     path: PathBuf,
-    state: Mutex<AgentState>,
+    state: Mutex<AppState>,
     /// The app is being uninstalled: saving would create the file again.
     removed: AtomicBool,
 }
 
 impl StateStore {
     pub fn load(path: PathBuf) -> Self {
-        let mut state: AgentState = fs::read(&path)
+        let mut state: AppState = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -276,11 +276,11 @@ impl StateStore {
         store
     }
 
-    pub fn get(&self) -> AgentState {
+    pub fn get(&self) -> AppState {
         self.state.lock().expect("state lock poisoned").clone()
     }
 
-    pub fn update<F: FnOnce(&mut AgentState)>(&self, mutate: F) -> AgentState {
+    pub fn update<F: FnOnce(&mut AppState)>(&self, mutate: F) -> AppState {
         let mut guard = self.state.lock().expect("state lock poisoned");
         mutate(&mut guard);
         // Written under the lock, so an older snapshot cannot replace a newer one.
@@ -296,7 +296,7 @@ impl StateStore {
         Ok(())
     }
 
-    fn persist(&self, state: &AgentState) {
+    fn persist(&self, state: &AppState) {
         if self.removed.load(Ordering::Relaxed) {
             return;
         }
@@ -330,22 +330,6 @@ mod tests {
         assert_eq!(state.server_url.as_deref(), Some("http://localhost:3002"));
         assert_eq!(state.watermark, Some(42));
         assert_eq!(state.sent_chats.get("guid").map(String::as_str), Some("fp"));
-    }
-
-    #[test]
-    fn moves_legacy_server_url_to_new_domain() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        fs::write(
-            &path,
-            br#"{"serverUrl":"https://crm.tundraspace.com","deviceToken":"t"}"#,
-        )
-        .unwrap();
-
-        let state = StateStore::load(path).get();
-        assert_eq!(state.server_url.as_deref(), Some("https://overlook.sh"));
-        assert_eq!(state.device_token.as_deref(), Some("t"));
-        assert!(state.is_paired());
     }
 
     #[test]
@@ -427,7 +411,7 @@ mod tests {
         assert_eq!(state.ai_visibility, AiVisibility::OverlookOnly);
     }
 
-    fn load_json(json: &str) -> (AgentState, serde_json::Value) {
+    fn load_json(json: &str) -> (AppState, serde_json::Value) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
         fs::write(&path, json).unwrap();
@@ -461,7 +445,7 @@ mod tests {
     fn a_new_install_is_limited_until_the_user_chooses() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let pair = |s: &mut AgentState| {
+        let pair = |s: &mut AppState| {
             s.server_url = Some("https://overlook.sh".into());
             s.device_token = Some("t".into());
         };
@@ -520,7 +504,7 @@ mod tests {
     #[test]
     fn hiding_covers_every_chat_of_the_thread_and_leaves_uploads_alone() {
         let thread = ["old".to_owned(), "new".to_owned()];
-        let mut state = AgentState::default();
+        let mut state = AppState::default();
         state.backfill.insert("old".into(), BACKFILL_DONE);
 
         set_chats_hidden(&mut state, &thread[..1], true);
@@ -548,7 +532,7 @@ mod tests {
 
     #[test]
     fn unpairing_keeps_preferences_and_forgets_the_acknowledged_access() {
-        let mut state = AgentState {
+        let mut state = AppState {
             server_url: Some("https://overlook.sh".into()),
             device_token: Some("t".into()),
             cloud_storage: true,
@@ -556,7 +540,7 @@ mod tests {
             ai_visibility_chosen: true,
             ai_hidden_chat_guids: vec!["g".into()],
             access_acked: Some("marker".into()),
-            ..AgentState::default()
+            ..AppState::default()
         };
         state.backfill.insert("g".into(), BACKFILL_DONE);
 
@@ -574,8 +558,8 @@ mod tests {
         account_fingerprint("https://overlook.sh", account_id)
     }
 
-    fn signed_out(last_account: Option<String>) -> AgentState {
-        unpaired(&mut AgentState {
+    fn signed_out(last_account: Option<String>) -> AppState {
+        unpaired(&mut AppState {
             last_account,
             autostart_declined: true,
             pause_indexing_on_battery: true,
@@ -583,7 +567,7 @@ mod tests {
             ai_visibility: AiVisibility::OverlookOnly,
             ai_visibility_chosen: true,
             ai_hidden_chat_guids: vec!["g".into()],
-            ..AgentState::default()
+            ..AppState::default()
         })
     }
 
@@ -654,7 +638,7 @@ mod tests {
         let state = StateStore::load(dir.path().join("missing.json")).get();
         assert_eq!(state.state_version, StateVersion(STATE_VERSION));
         assert_eq!(
-            AgentState::default().state_version,
+            AppState::default().state_version,
             StateVersion(STATE_VERSION)
         );
     }

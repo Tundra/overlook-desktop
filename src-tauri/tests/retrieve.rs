@@ -1,9 +1,9 @@
 //! Chunking during ingest and the `retrieve` legs, against a synthetic `chat.db`.
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::store::chunk::{self, IndexProgress};
-use crm_desktop_lib::store::query::{self, Candidate, QueryVector, RetrieveQuery, TimeRange};
-use crm_desktop_lib::store::Store;
+use overlook_lib::addressbook::Names;
+use overlook_lib::store::chunk::{self, IndexProgress};
+use overlook_lib::store::query::{self, Candidate, QueryVector, RetrieveQuery, TimeRange};
+use overlook_lib::store::Store;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 

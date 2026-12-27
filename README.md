@@ -90,7 +90,7 @@ The "Restart app" button is hidden under `bun run app`, because restarting would
 
 ### State files
 
-The app keeps its data in `~/Library/Application Support/Overlook/`. Before 0.25 the folder was called `com.tundraspace.crm.imessage-agent`; the installed app renames it when it starts, and a development build keeps using the old one until then. Development builds use separate files (`agent-state.dev.json`, `overlook.dev.db`, `ai-activity.dev.json`), so they can run next to an installed copy. Only the downloaded search model is shared.
+The app keeps its data in `~/Library/Application Support/Overlook/`. Development builds use separate files (`state.dev.json`, `overlook.dev.db`, `ai-activity.dev.json`), so they can run next to an installed copy. Only the downloaded search model is shared.
 
 ### Content security policy
 

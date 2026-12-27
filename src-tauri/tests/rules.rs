@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crm_desktop_lib::rules::{thread_of, ChatFacts, Rules, Verdict};
+use overlook_lib::rules::{thread_of, ChatFacts, Rules, Verdict};
 
 const ADA: &str = "+15551234567";
 const BOB: &str = "+15559876543";

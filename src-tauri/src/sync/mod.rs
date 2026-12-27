@@ -29,11 +29,11 @@ use crate::local_data::StoreTurn;
 use crate::people::api::Tracked;
 use crate::people::replace_tracked;
 use crate::rules::{ChatFacts, Rules};
-use crate::state::{forget_chunk_acks, AgentState, StateStore, BACKFILL_DONE};
+use crate::state::{forget_chunk_acks, AppState, StateStore, BACKFILL_DONE};
 use crate::store::Store;
 use crate::sync::access::Pushed;
 use crate::sync::api::{
-    AccessError, AttachmentDto, ChatParticipantDto, ChunkSyncError, CrmClient, SyncChatDto,
+    AccessError, AttachmentDto, ChatParticipantDto, ChunkSyncError, ServerClient, SyncChatDto,
     SyncMessageDto, SyncRequest, SyncResponse,
 };
 use crate::sync::chunks::ChunkCache;
@@ -225,7 +225,7 @@ struct PendingChat {
 }
 
 /// Push access settings, ingest, then upload if opted in. `Some` is whether the server says this
-/// agent is outdated.
+/// app is outdated.
 fn tick(app: &AppHandle) -> Result<Option<bool>, String> {
     // Retries a push that failed earlier, whatever the cloud setting and whether paused.
     let _ = push_access(app);
@@ -265,13 +265,13 @@ fn tick(app: &AppHandle) -> Result<Option<bool>, String> {
     Ok(uploaded)
 }
 
-/// The opt-in cloud copy. Returns whether the server says this agent is outdated.
+/// The opt-in cloud copy. Returns whether the server says this app is outdated.
 #[allow(clippy::too_many_lines)]
 fn upload(
     app: &AppHandle,
     conn: &Connection,
     names: &Names,
-    state: &AgentState,
+    state: &AppState,
 ) -> Result<bool, String> {
     let store = app.state::<StateStore>();
     let (Some(server_url), Some(token)) = (state.server_url.clone(), state.device_token.clone())
@@ -279,7 +279,7 @@ fn upload(
         return Ok(false);
     };
 
-    let client = CrmClient::new(&server_url)?;
+    let client = ServerClient::new(&server_url)?;
 
     let mut watermark = if let Some(value) = state.watermark {
         value
@@ -464,7 +464,7 @@ fn upload(
 #[allow(clippy::too_many_arguments)]
 fn backfill(
     app: &AppHandle,
-    client: &CrmClient,
+    client: &ServerClient,
     token: &str,
     conn: &Connection,
     names: &Names,
@@ -576,7 +576,7 @@ fn apply_response(
 }
 
 /// The chats the cloud copy includes under the choices in `state`.
-fn upload_set(state: &AgentState, facts: &[ChatFacts]) -> HashSet<String> {
+fn upload_set(state: &AppState, facts: &[ChatFacts]) -> HashSet<String> {
     Rules::from_state(state)
         .judge(facts)
         .into_iter()

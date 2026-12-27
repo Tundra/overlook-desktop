@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use super::api::{
     ChunkChatResult, ChunkManifestDto, ChunkManifestRequest, ChunkSyncError, ChunkSyncResponse,
-    ChunkUploadRequest, CrmClient, UploadedChunkDto,
+    ChunkUploadRequest, ServerClient, UploadedChunkDto,
 };
 use super::{upload_set, version_lt};
 use crate::chatdb::time::iso_from_unix_ms;
@@ -35,9 +35,9 @@ pub trait ChunkServer {
     fn upload(&self, request: &ChunkUploadRequest) -> Result<ChunkSyncResponse, ChunkSyncError>;
 }
 
-/// [`CrmClient`] with the device token it sends.
+/// [`ServerClient`] with the device token it sends.
 pub struct Client<'a> {
-    pub client: &'a CrmClient,
+    pub client: &'a ServerClient,
     pub token: &'a str,
 }
 

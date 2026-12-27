@@ -13,7 +13,7 @@ use crate::platform;
 use crate::server;
 use crate::state::{account_fingerprint, forget_chunk_acks, signed_in, StateStore};
 use crate::store::{feed, Store};
-use crate::sync::api::{CrmClient, DeviceCodeResponse, TokenPoll};
+use crate::sync::api::{DeviceCodeResponse, ServerClient, TokenPoll};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -96,7 +96,7 @@ impl PairingSession {
 
 pub fn start(app: &AppHandle, server_url: &str) -> Result<PairingInfo, String> {
     let server_url = server::normalize(server_url).map_err(|e| e.to_string())?;
-    let client = CrmClient::new(&server_url)?;
+    let client = ServerClient::new(&server_url)?;
     let code = client.device_code()?;
 
     let verification_uri = server::page(
@@ -120,7 +120,7 @@ pub fn start(app: &AppHandle, server_url: &str) -> Result<PairingInfo, String> {
 
 /// Polls until the user approves, then claims the attempt so it can no longer be cancelled.
 fn wait_for_approval(
-    client: &CrmClient,
+    client: &ServerClient,
     session: &PairingSession,
     pending: &PendingPairing,
 ) -> Result<String, String> {
@@ -156,7 +156,7 @@ pub fn wait(app: &AppHandle) -> Result<(), String> {
         .take()
         .ok_or("No pairing in progress")?;
 
-    let client = CrmClient::new(&pending.server_url)?;
+    let client = ServerClient::new(&pending.server_url)?;
     let session_token = wait_for_approval(&client, &session, &pending)?;
     let registered = register(app, &client, &pending, &session_token);
     session.state().registering = false;
@@ -165,7 +165,7 @@ pub fn wait(app: &AppHandle) -> Result<(), String> {
 
 fn register(
     app: &AppHandle,
-    client: &CrmClient,
+    client: &ServerClient,
     pending: &PendingPairing,
     session_token: &str,
 ) -> Result<(), String> {
@@ -234,7 +234,7 @@ mod tests {
     fn server(
         bodies: Vec<&'static str>,
         before_reply: impl Fn(usize) + Send + 'static,
-    ) -> CrmClient {
+    ) -> ServerClient {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
         std::thread::spawn(move || {
@@ -262,7 +262,7 @@ mod tests {
                 .expect("reply");
             }
         });
-        CrmClient::new(&base).expect("client")
+        ServerClient::new(&base).expect("client")
     }
 
     fn begin(session: &PairingSession) -> PendingPairing {

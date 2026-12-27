@@ -6,13 +6,13 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_desktop_lib::activity::{ActivityEntry, ActivityLog};
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::data_dir::DataDir;
-use crm_desktop_lib::local_data::{remove_files, status, LocalDataStatus, Removal};
-use crm_desktop_lib::state::StateStore;
-use crm_desktop_lib::store::backup::{self, BackupError};
-use crm_desktop_lib::store::{chunk, feed, Store, StoreError};
+use overlook_lib::activity::{ActivityEntry, ActivityLog};
+use overlook_lib::addressbook::Names;
+use overlook_lib::data_dir::DataDir;
+use overlook_lib::local_data::{remove_files, status, LocalDataStatus, Removal};
+use overlook_lib::state::StateStore;
+use overlook_lib::store::backup::{self, BackupError};
+use overlook_lib::store::{chunk, feed, Store, StoreError};
 use rusqlite::Connection;
 use tempfile::TempDir;
 

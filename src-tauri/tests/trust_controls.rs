@@ -4,15 +4,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crm_desktop_lib::activity::{ActivityEntry, ActivityLog, CAPACITY};
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::link::limit::TokenBucket;
-use crm_desktop_lib::link::methods::StoreHandler;
-use crm_desktop_lib::link::session::{self, Handler, Signals, Timing};
-use crm_desktop_lib::rules::Rules;
-use crm_desktop_lib::state::{choose_ai_visibility, AgentState, AiVisibility, StateStore};
-use crm_desktop_lib::store::Store;
 use futures_util::{SinkExt, StreamExt};
+use overlook_lib::activity::{ActivityEntry, ActivityLog, CAPACITY};
+use overlook_lib::addressbook::Names;
+use overlook_lib::link::limit::TokenBucket;
+use overlook_lib::link::methods::StoreHandler;
+use overlook_lib::link::session::{self, Handler, Signals, Timing};
+use overlook_lib::rules::Rules;
+use overlook_lib::state::{choose_ai_visibility, AiVisibility, AppState, StateStore};
+use overlook_lib::store::Store;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
@@ -293,7 +293,7 @@ fn the_rules_follow_the_saved_state() {
     assert_eq!(rules.hidden_handles, set(&["+15559876543"]));
     assert_eq!(rules.removed_chats, set(&[SKI_TRIP]));
 
-    let fresh = Rules::from_state(&AgentState::default());
+    let fresh = Rules::from_state(&AppState::default());
     assert_eq!(fresh.visibility, AiVisibility::OverlookOnly);
     assert!(fresh.hidden_chats.is_empty());
 }

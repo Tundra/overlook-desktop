@@ -8,20 +8,20 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crm_desktop_lib::data_dir::DataDir;
-use crm_desktop_lib::embed::child::{IndexerEvent, INDEX_FLAG, QUERY_FLAG};
-use crm_desktop_lib::embed::model::EMBEDDING_GEMMA;
-use crm_desktop_lib::embed::query::HelperEmbedder;
-use crm_desktop_lib::embed::signals::PACE_OVERRIDE;
-use crm_desktop_lib::embed::supervisor::{Config, IndexState, IndexStatus, Supervisor};
-use crm_desktop_lib::embed::testing::transcript_chunks;
-use crm_desktop_lib::embed::{DIMENSIONS, MODEL_ID};
-use crm_desktop_lib::link::methods::QueryEmbedder;
-use crm_desktop_lib::store::chunk::{self, IndexProgress};
-use crm_desktop_lib::store::Store;
+use overlook_lib::data_dir::DataDir;
+use overlook_lib::embed::child::{IndexerEvent, INDEX_FLAG, QUERY_FLAG};
+use overlook_lib::embed::model::EMBEDDING_GEMMA;
+use overlook_lib::embed::query::HelperEmbedder;
+use overlook_lib::embed::signals::PACE_OVERRIDE;
+use overlook_lib::embed::supervisor::{Config, IndexState, IndexStatus, Supervisor};
+use overlook_lib::embed::testing::transcript_chunks;
+use overlook_lib::embed::{DIMENSIONS, MODEL_ID};
+use overlook_lib::link::methods::QueryEmbedder;
+use overlook_lib::store::chunk::{self, IndexProgress};
+use overlook_lib::store::Store;
 use rusqlite::params;
 
-const APP: &str = env!("CARGO_BIN_EXE_crm-desktop");
+const APP: &str = env!("CARGO_BIN_EXE_overlook");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn model() -> PathBuf {

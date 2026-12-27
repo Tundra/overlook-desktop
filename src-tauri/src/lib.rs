@@ -373,7 +373,7 @@ async fn device_sources(app: AppHandle) -> CommandResult<serde_json::Value> {
         return Err("not signed in".into());
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        sync::api::CrmClient::new(&server_url)?.sources(&token)
+        sync::api::ServerClient::new(&server_url)?.sources(&token)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -422,7 +422,7 @@ fn fetch_account_if_missing(app: AppHandle) {
         let (Some(server_url), Some(token)) = (state.server_url, state.device_token) else {
             return;
         };
-        let Ok(client) = sync::api::CrmClient::new(&server_url) else {
+        let Ok(client) = sync::api::ServerClient::new(&server_url) else {
             return;
         };
         match client.me(&token) {
@@ -487,7 +487,7 @@ fn finish_access_guide(app: &AppHandle) {
 
 /// Returns whether this launch shows the window.
 fn manage_state(app: &App) -> CommandResult<bool> {
-    let data = DataDir::locate()?.rename_old();
+    let data = DataDir::locate()?;
     if let Err(error) = data.prepare() {
         eprintln!("could not make the data folder private: {error}");
     }

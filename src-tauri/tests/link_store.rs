@@ -5,15 +5,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::feeds;
-use crm_desktop_lib::link::methods::{QueryEmbedder, StoreHandler};
-use crm_desktop_lib::link::session::{Handler, Signals, Timing};
-use crm_desktop_lib::link::{supervise, LinkEvent};
-use crm_desktop_lib::rules::Rules;
-use crm_desktop_lib::store::chunk;
-use crm_desktop_lib::store::Store;
 use futures_util::{SinkExt, StreamExt};
+use overlook_lib::addressbook::Names;
+use overlook_lib::feeds;
+use overlook_lib::link::methods::{QueryEmbedder, StoreHandler};
+use overlook_lib::link::session::{Handler, Signals, Timing};
+use overlook_lib::link::{supervise, LinkEvent};
+use overlook_lib::rules::Rules;
+use overlook_lib::store::chunk;
+use overlook_lib::store::Store;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -159,7 +159,7 @@ fn retrieve_reports_what_the_vector_leg_could_do() {
         .all(|c| c["vectorRank"].is_number() && c["keywordRank"].is_number()));
 }
 
-fn error_code(result: Result<Value, crm_desktop_lib::link::session::ReplyError>) -> &'static str {
+fn error_code(result: Result<Value, overlook_lib::link::session::ReplyError>) -> &'static str {
     result.expect_err("expected an error").code
 }
 

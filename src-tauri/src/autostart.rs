@@ -20,11 +20,8 @@ pub fn enable_after_pairing(app: &AppHandle) {
     let _ = app.autolaunch().enable();
 }
 
-#[cfg(target_os = "macos")]
-const LEGACY_PLIST_NAME: &str = "iMessage Reader.plist";
-
 /// The LaunchAgent plist hardcodes the executable path, so renaming the binary
-/// (0.6.6) or moving the bundle leaves an entry that reports enabled and never
+/// or moving the bundle leaves an entry that reports enabled and never
 /// launches. Rewrite it whenever it no longer points at this executable.
 #[cfg(target_os = "macos")]
 pub fn repair_stale_launch_agent(app: &AppHandle) {
@@ -36,14 +33,6 @@ pub fn repair_stale_launch_agent(app: &AppHandle) {
     };
     let launch_agents = home.join("Library/LaunchAgents");
     let launcher = app.autolaunch();
-
-    // The plist is named after the product, so the 0.8.0 rename from "iMessage Reader" orphaned it.
-    let legacy = launch_agents.join(LEGACY_PLIST_NAME);
-    if legacy.exists() {
-        let _ = std::fs::remove_file(&legacy);
-        let _ = launcher.enable();
-        return;
-    }
 
     if !launcher.is_enabled().unwrap_or(false) {
         return;

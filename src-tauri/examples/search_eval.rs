@@ -18,14 +18,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crm_desktop_lib::addressbook::Names;
-use crm_desktop_lib::chatdb::time::unix_ms_from_iso;
-use crm_desktop_lib::chatdb::{self, handle};
-use crm_desktop_lib::embed::llama::{LlamaEmbedder, INDEXING};
-use crm_desktop_lib::embed::{Embedder, MODEL_ID};
-use crm_desktop_lib::store::chunk;
-use crm_desktop_lib::store::query::{self, GrepQuery, QueryVector, RetrieveQuery, TimeRange};
-use crm_desktop_lib::store::Store;
+use overlook_lib::addressbook::Names;
+use overlook_lib::chatdb::time::unix_ms_from_iso;
+use overlook_lib::chatdb::{self, handle};
+use overlook_lib::embed::llama::{LlamaEmbedder, INDEXING};
+use overlook_lib::embed::{Embedder, MODEL_ID};
+use overlook_lib::store::chunk;
+use overlook_lib::store::query::{self, GrepQuery, QueryVector, RetrieveQuery, TimeRange};
+use overlook_lib::store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 

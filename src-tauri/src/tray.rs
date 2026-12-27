@@ -92,7 +92,7 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 /// Close-to-tray: the window hides and the dock icon goes away (`Accessory`),
-/// leaving the tray icon as the only evidence the agent is still running.
+/// leaving the tray icon as the only evidence the app is still running.
 pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();

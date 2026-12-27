@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "crm-desktop",
+      "name": "overlook",
       "dependencies": {
         "@tabler/icons-react": "^3.40.0",
         "@tanstack/react-router": "^1.166.3",
