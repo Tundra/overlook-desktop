@@ -19,7 +19,9 @@ An Apple silicon Mac. The minimum macOS version in `src-tauri/tauri.conf.json` i
 
 ## Install
 
-Download the app from [overlook.sh](https://overlook.sh), move it to Applications, and open it. The app walks you through granting Full Disk Access. It updates itself.
+Download `Overlook.dmg` from the [latest release](https://github.com/Tundra/overlook-desktop/releases/latest) or [overlook.sh](https://overlook.sh). Both are the same file.
+
+Open the file and drag Overlook to Applications. Then open the app. It guides you to allow Full Disk Access. Overlook updates itself.
 
 To remove it, choose "Uninstall Overlook…" in Settings. It asks whether to delete your message database and the search model as well. Dragging the app to the Trash leaves both on your Mac.
 
@@ -41,7 +43,11 @@ The app is written to `src-tauri/target/release/bundle/macos/Overlook.app`.
 
 ## How releases are built
 
-Releases are built, signed and notarized by a private CI pipeline, from the source published here under the matching version. You currently have to trust that match: the build does not run in this repository, and we do not offer reproducible builds. We plan to move the release build here.
+We build, sign and notarize each release in a private build pipeline. The pipeline uses the source code from the matching version tag here. It then attaches `Overlook.dmg` to the release in this repository.
+
+Right now, you have to trust that the download matches the source code here. The build does not run in this repository. We also do not offer reproducible builds, so you cannot rebuild the app yourself to verify a match.
+
+We plan to move the release build here.
 
 This repository is a mirror of a folder in a private monorepo, updated on every merge.
 
