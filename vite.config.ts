@@ -13,6 +13,19 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    fs: {
+      // Replaces Vite's default list, so its four entries are repeated first.
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem}',
+        '**/.git/**',
+        '**/fixtures/**',
+        '**/*.db',
+        '**/*.db-wal',
+        '**/*.db-shm',
+      ],
+    },
     watch: {
       // src-tauri changes are handled by the Rust toolchain, not Vite.
       ignored: ['**/src-tauri/**', '**/fixtures/**'],

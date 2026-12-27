@@ -53,6 +53,7 @@ bun run app              # run the app with live reload
 
 bun run lint             # Biome
 bun run typecheck
+bun run test             # the setup commands, run through bash
 bun run rust:test        # needs no permissions and no real messages
 bun run rust:fmt
 bun run rust:lint        # clippy, warnings denied
@@ -80,6 +81,8 @@ CHAT_DB_PATH="$PWD/fixtures/chat.db" bun run app
 ```
 
 Copy all the `chat.db*` files. The database runs in WAL mode, and `chat.db` alone is missing recent messages. `fixtures/` is git-ignored because it holds real messages. Never commit it. A database outside `~/Library/Messages` skips the permission screen.
+
+The dev server will not serve `fixtures/` or any database file (`vite.config.ts`), so a web page or another app cannot fetch your messages through it. The copy is still a normal file that any program you run can read. Delete it when you no longer need it, and turn off Full Disk Access for your terminal once you have the copy.
 
 **Use a packaged app.** This is the only way to test the real permission flow. Build the app as above, then add `Overlook.app` under Full Disk Access and open it from Finder. A new grant usually needs a restart of the app.
 

@@ -53,7 +53,7 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 | `overlook.sh/download/desktop-latest.json`, then `crm.tundraspace.com/download/desktop-latest.json` if the first gives no usable answer | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
-`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
+`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
 
 Requests to the server follow a redirect only within the same scheme, host and port, so the device token and your data are not passed on to another site (`server.rs`). The link does not follow redirects.
 
@@ -85,6 +85,8 @@ Any other method is refused. Limits are applied on the Mac, and a larger request
 | `feed.changes` | Changes to the chat facts described next | 500 items |
 
 Search queries are turned into vectors on your Mac (`embed/query.rs`).
+
+A passage has one line per message. Line breaks in a message, sender name, or group name become spaces (`store/chunk.rs`). This stops message text from looking like a separate line written by someone else.
 
 ### Chat facts for people you added
 
@@ -134,7 +136,7 @@ Attachment files are never uploaded. Turning the cloud copy off stops uploads an
 ### What these controls cannot do
 
 - The Mac cannot tell who is behind a request. Your AI assistant and the Overlook web app use the same methods, so the controls and the log cover both.
-- **The list of people you added comes from the server**, and so does the list of added people you hid. A server that changed them could widen "only people you added", the chat facts, and the cloud copy if it is on. Changes to who is added show up in Recent AI access as counts. Pause, the visibility setting, whether the cloud copy is on, and chats hidden one by one are kept on your Mac. When this Mac takes over an account, the server's answer can turn the cloud copy on, as it was for the account.
+- **These lists come from the server:** the people you added, the added people you hid, the groups the server keeps a conversation for, and the chats you removed from the cloud copy. If the server changed them, it could widen "only people you added", the chat facts, and the cloud copy if it is on. It could also show a hidden person's chats to AI again, or upload a removed chat again. Changes to added people show up in Recent AI access as counts. Changes to the other lists do not. Your Mac keeps Pause, the visibility setting, whether the cloud copy is on, and chats hidden one by one. When this Mac takes over an account, the server's reply can turn the cloud copy on, as it was for the account.
 - Once an answer leaves your Mac, this app no longer controls it.
 
 ## The search model

@@ -15,6 +15,10 @@ use crate::sync::api::{CrmClient, DeviceCodeResponse, TokenPoll};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The server picks these; an unbounded value would overflow `Instant` and abort the app.
+const MAX_EXPIRES_IN_SECS: u64 = 60 * 60;
+const MAX_INTERVAL_SECS: u64 = 60;
+
 const CANCELLED: &str = "Sign-in was cancelled";
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,8 +60,9 @@ impl PairingSession {
             attempt: state.attempt,
             server_url,
             device_code: code.device_code,
-            interval: Duration::from_secs(code.interval.unwrap_or(5)),
-            expires_at: Instant::now() + Duration::from_secs(code.expires_in.unwrap_or(900)),
+            interval: Duration::from_secs(code.interval.unwrap_or(5).min(MAX_INTERVAL_SECS)),
+            expires_at: Instant::now()
+                + Duration::from_secs(code.expires_in.unwrap_or(900).min(MAX_EXPIRES_IN_SECS)),
         });
     }
 
@@ -245,6 +250,10 @@ mod tests {
     }
 
     fn begin(session: &PairingSession) -> PendingPairing {
+        begin_with(session, 0, 30)
+    }
+
+    fn begin_with(session: &PairingSession, interval: u64, expires_in: u64) -> PendingPairing {
         session.begin(
             String::new(),
             DeviceCodeResponse {
@@ -252,11 +261,18 @@ mod tests {
                 user_code: "ABCD".into(),
                 verification_uri: String::new(),
                 verification_uri_complete: None,
-                interval: Some(0),
-                expires_in: Some(30),
+                interval: Some(interval),
+                expires_in: Some(expires_in),
             },
         );
         session.state().pending.take().expect("pending")
+    }
+
+    #[test]
+    fn huge_server_values_are_capped() {
+        let pending = begin_with(&PairingSession::default(), u64::MAX, u64::MAX);
+        assert_eq!(pending.interval, Duration::from_secs(MAX_INTERVAL_SECS));
+        assert!(pending.expires_at <= Instant::now() + Duration::from_secs(MAX_EXPIRES_IN_SECS));
     }
 
     #[test]

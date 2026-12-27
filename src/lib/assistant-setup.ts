@@ -56,6 +56,13 @@ export type DeveloperTool = {
   snippet: (mcpUrl: string, apiKey?: string) => string;
 };
 
+/** Plain values keep the form that also works in cmd.exe; anything else gets single quotes. */
+export function shellQuote(value: string): string {
+  if (/^[\w.:/-]+$/.test(value)) return value;
+  if (/^[\w.:/ ~=[\]-]+$/.test(value)) return `"${value}"`;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 const SIGN_IN_NOTE = 'The second command opens your browser to sign in.';
 
 export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
@@ -65,7 +72,7 @@ export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
     needsKey: false,
     note: SIGN_IN_NOTE,
     snippet: (mcpUrl) =>
-      `claude mcp add --transport http --scope user overlook ${mcpUrl}\nclaude mcp login overlook`,
+      `claude mcp add --transport http --scope user overlook ${shellQuote(mcpUrl)}\nclaude mcp login overlook`,
   },
   {
     id: 'opencode',
@@ -73,7 +80,7 @@ export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
     needsKey: false,
     note: SIGN_IN_NOTE,
     snippet: (mcpUrl) =>
-      `opencode mcp add overlook --url ${mcpUrl} --global\nopencode mcp auth overlook`,
+      `opencode mcp add overlook --url ${shellQuote(mcpUrl)} --global\nopencode mcp auth overlook`,
   },
   {
     id: 'codex',
@@ -87,7 +94,8 @@ export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
     label: 'Gemini CLI',
     needsKey: false,
     note: 'Then type /mcp auth overlook in Gemini CLI to sign in.',
-    snippet: (mcpUrl) => `gemini mcp add --transport http --scope user overlook ${mcpUrl}`,
+    snippet: (mcpUrl) =>
+      `gemini mcp add --transport http --scope user overlook ${shellQuote(mcpUrl)}`,
   },
   {
     id: 'other',
@@ -99,15 +107,15 @@ export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
 ];
 
 export function claudeCodeCommand(mcpUrl: string, apiKey = KEY_PLACEHOLDER): string {
-  return `claude mcp add --transport http --scope user overlook ${mcpUrl} --header "Authorization: Bearer ${apiKey}"`;
+  return `claude mcp add --transport http --scope user overlook ${shellQuote(mcpUrl)} --header ${shellQuote(`Authorization: Bearer ${apiKey}`)}`;
 }
 
 export function geminiCliCommand(mcpUrl: string, apiKey = KEY_PLACEHOLDER): string {
-  return `gemini mcp add --transport http --scope user overlook ${mcpUrl} --header "Authorization: Bearer ${apiKey}"`;
+  return `gemini mcp add --transport http --scope user overlook ${shellQuote(mcpUrl)} --header ${shellQuote(`Authorization: Bearer ${apiKey}`)}`;
 }
 
 export function codexCommand(mcpUrl: string, apiKey = KEY_PLACEHOLDER): string {
-  return `export OVERLOOK_API_KEY="${apiKey}"\ncodex mcp add overlook --url ${mcpUrl} --bearer-token-env-var OVERLOOK_API_KEY`;
+  return `export OVERLOOK_API_KEY=${shellQuote(apiKey)}\ncodex mcp add overlook --url ${shellQuote(mcpUrl)} --bearer-token-env-var OVERLOOK_API_KEY`;
 }
 
 export function genericMcpJson(mcpUrl: string, apiKey = KEY_PLACEHOLDER): string {

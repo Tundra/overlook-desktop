@@ -43,12 +43,20 @@ fn parse(address: &str) -> Result<Url, AddressError> {
     if url.query().is_some() || url.fragment().is_some() {
         return Err(AddressError::Invalid);
     }
+    if !url.as_str().chars().all(is_plain) {
+        return Err(AddressError::Invalid);
+    }
     let this_mac = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     match url.scheme() {
         "https" => Ok(url),
         "http" if this_mac => Ok(url),
         _ => Err(AddressError::Insecure),
     }
+}
+
+/// A URL may hold shell syntax such as `$(…)`, and the address is shown inside commands to copy.
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, ':' | '/' | '-' | '.' | '_' | '~' | '[' | ']')
 }
 
 /// A page the server names, relative or absolute, as long as it is on that server.
@@ -124,6 +132,29 @@ mod tests {
         ] {
             assert!(normalize(address).is_err(), "{address}");
         }
+    }
+
+    #[test]
+    fn an_address_with_shell_syntax_is_refused() {
+        for address in [
+            "https://evil.example/$(uname)/",
+            "https://$(uname).evil.example",
+            "https://a`b.evil.example",
+            "https://a'b;c&d.evil.example",
+            "https://evil.example/a'b",
+            "https://evil.example/a b",
+            "https://evil.example/a;b",
+            "https://evil.example/a|b",
+            "https://evil.example/a&b",
+            "https://evil.example/`uname`",
+            "https://evil.example/a%27b",
+        ] {
+            assert_eq!(normalize(address), Err(AddressError::Invalid), "{address}");
+        }
+        assert_eq!(
+            normalize("https://bücher.example/~crm_v2").as_deref(),
+            Ok("https://xn--bcher-kva.example/~crm_v2")
+        );
     }
 
     #[test]

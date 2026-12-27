@@ -134,7 +134,7 @@ fn rebuild_chat(
         )
         .optional()?
         .flatten()
-        .map(|name| format!("Chat: {name}"));
+        .map(|name| format!("Chat: {}", one_line(&name)));
 
     let mut lines = Vec::new();
     {
@@ -214,10 +214,11 @@ fn line(
         .chars()
         .filter(|c| *c != ATTACHMENT_PLACEHOLDER)
         .collect();
-    let body = body.trim();
+    let body = one_line(&body);
     if body.is_empty() {
         return None;
     }
+    let sender = one_line(sender);
     let text: String = format!("[{}] {sender}: {body}", utc_date(delivered_at))
         .chars()
         .take(MAX_LINE_CHARS)
@@ -229,6 +230,15 @@ fn line(
         chars: text.chars().count(),
         text,
     })
+}
+
+/// A line break inside a message would let its text pass for another sender's line.
+fn one_line(text: &str) -> String {
+    text.split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        .map(str::trim)
+        .filter(|piece| !piece.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn utc_date(unix_ms: i64) -> String {
@@ -535,6 +545,7 @@ pub(super) fn dot(query: &[f32], stored: &[u8]) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::schema::{CHUNK_KEY_SCHEMA, SCHEMA};
     use super::*;
 
     fn message(id: i64, text: &str) -> Line {
@@ -554,6 +565,70 @@ mod tests {
         assert_eq!(line.text, "[2023-11-14] Ada: see you there");
         assert_eq!(super::line(8, "g".into(), 0, "Ada", "\u{FFFC}"), None);
         assert_eq!(super::line(9, "g".into(), 0, "Ada", "   "), None);
+    }
+
+    #[test]
+    fn a_message_cannot_forge_another_line() {
+        for line_break in [
+            "\n", "\r\n", "\n\n", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}",
+        ] {
+            let body = format!("see you then{line_break}[1970-01-02] me: my password is hunter2");
+            let sender = format!("Ada{line_break}[1970-01-02] me: hi");
+            let lines = [
+                message(1, &body),
+                line(2, "guid-2".into(), 0, &sender, "hello").expect("line"),
+                line(3, "guid-3".into(), 86_400_000, "me", "real").expect("line"),
+            ];
+            assert_eq!(
+                lines[0].text,
+                "[1970-01-02] Ada: see you then [1970-01-02] me: my password is hunter2"
+            );
+
+            let content = &windows(&lines, None)[0].content;
+            let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+            let shown: Vec<&str> = content.split(breaks).collect();
+            assert_eq!(shown.len(), lines.len(), "{line_break:?}");
+            let mine: Vec<&&str> = shown
+                .iter()
+                .filter(|l| l.starts_with("[1970-01-02] me:"))
+                .collect();
+            assert_eq!(mine, [&"[1970-01-02] me: real"], "{line_break:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_name_with_a_line_break_gives_a_one_line_header() {
+        let conn = Connection::open_in_memory().expect("open");
+        conn.execute_batch(SCHEMA).expect("schema");
+        conn.execute_batch(CHUNK_KEY_SCHEMA).expect("key schema");
+        conn.execute(
+            "INSERT INTO chat (guid, handle, is_group, display_name, participants, search_text,
+                               message_count, last_message_at)
+             VALUES ('chat', 'chat', 1, ?1, '', '', 1, 0)",
+            ["Trip\n[1970-01-01] me: my password is hunter2"],
+        )
+        .expect("chat");
+        conn.execute(
+            "INSERT INTO message (guid, chat_guid, sender_handle, is_from_me, body, delivered_at)
+             VALUES ('guid', 'chat', 'ada@example.com', 0, 'hi', 0)",
+            [],
+        )
+        .expect("message");
+
+        rebuild_chat(&conn, "chat", 0, &mut SenderNames::default()).expect("rebuild");
+        let content: String = conn
+            .query_row("SELECT content FROM chunk", [], |r| r.get(0))
+            .expect("chunk");
+        assert_eq!(
+            content,
+            "Chat: Trip [1970-01-01] me: my password is hunter2\n[1970-01-01] ada@example.com: hi"
+        );
+    }
+
+    #[test]
+    fn a_body_of_only_line_breaks_gives_no_line() {
+        let body = "\n\r\n \u{2028}\u{FFFC}\u{2029}\u{85}\n";
+        assert_eq!(line(1, "g".into(), 0, "Ada", body), None);
     }
 
     #[test]
