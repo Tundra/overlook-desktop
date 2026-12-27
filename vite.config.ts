@@ -7,7 +7,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: false }), react(), tailwindcss()],
   clearScreen: false,
-  // BETTER_AUTH_URL, from .env or the environment, becomes the default server URL.
+  // BETTER_AUTH_URL, from .env or the environment, becomes the server URL.
   envDir: process.env.OVERLOOK_ENV_DIR,
   envPrefix: ['VITE_', 'BETTER_AUTH_URL'],
   server: {

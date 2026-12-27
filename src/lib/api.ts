@@ -7,6 +7,7 @@ export const MESSAGE_PAGE_SIZE = 100;
 
 /** Emitted by the Rust watcher on every Full Disk Access transition. */
 const PERMISSION_EVENT = 'permission-changed';
+const ACCESS_GUIDE_EVENT = 'access-guide';
 
 export function getDbStatus(): Promise<DbStatus> {
   return invoke<DbStatus>('db_status');
@@ -23,12 +24,19 @@ export function onPermissionChange(
   return listen<PermissionStatus>(PERMISSION_EVENT, (event) => handler(event.payload));
 }
 
-export function openFullDiskAccessSettings(): Promise<void> {
-  return invoke('open_full_disk_access_settings');
+/** Resolves to whether the drag guide opened too; a dev build has no app to drag. */
+export function openFullDiskAccessSettings(): Promise<boolean> {
+  return invoke<boolean>('open_full_disk_access_settings');
 }
 
-export function revealAppInFinder(): Promise<void> {
-  return invoke('reveal_app_in_finder');
+export function closeAccessGuide(): Promise<void> {
+  return invoke('close_access_guide');
+}
+
+export type AccessGuideStep = 'dropped' | 'refused' | 'closed';
+
+export function onAccessGuide(handler: (step: AccessGuideStep) => void): Promise<UnlistenFn> {
+  return listen<AccessGuideStep>(ACCESS_GUIDE_EVENT, (event) => handler(event.payload));
 }
 
 export function restartApp(): Promise<void> {

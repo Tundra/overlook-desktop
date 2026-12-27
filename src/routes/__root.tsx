@@ -1,6 +1,7 @@
 import { createRootRoute, Outlet } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
+import { AccessScreen } from '../components/access/access-screen';
 import { AiVisibilityOnboarding } from '../components/ai-access/ai-visibility-onboarding';
 import { SignInScreen } from '../components/auth/sign-in-screen';
 import { UninstallDialog } from '../components/settings/uninstall-dialog';
@@ -33,12 +34,25 @@ function RootLayout() {
 function Screen() {
   const bridge = useAppStore((s) => s.bridge);
   const capabilities = useAppStore((s) => s.capabilities);
+  const permission = useAppStore((s) => s.permission);
+  const accessSkipped = useAppStore((s) => s.accessSkipped);
 
   if (!bridge) return null;
   if (!bridge.paired || bridge.sync.revoked) return <SignInScreen />;
-  if (!bridge.aiVisibilityChosen) {
-    if (!capabilities) return null;
-    if (capabilities.imessage) return <AiVisibilityOnboarding />;
+  if (!capabilities) return null;
+  if (capabilities.imessage) {
+    if (!permission) return null;
+    if (permission.state === 'denied' && !accessSkipped) {
+      return (
+        <div className="flex h-full flex-col bg-neutral-50">
+          <TitleBar />
+          <div className="min-h-0 flex-1">
+            <AccessScreen status={permission} onSkip={useAppStore.getState().skipAccess} />
+          </div>
+        </div>
+      );
+    }
+    if (!bridge.aiVisibilityChosen) return <AiVisibilityOnboarding />;
   }
 
   return (

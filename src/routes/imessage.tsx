@@ -2,26 +2,21 @@ import { IconMessage } from '@tabler/icons-react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Button } from 'react-aria-components';
 
+import { AccessScreen } from '../components/access/access-screen';
 import { ConversationList } from '../components/imessage/conversation-list';
 import { DbError } from '../components/imessage/db-error';
 import { IndexStrip } from '../components/imessage/index-strip';
 import { MessageThread } from '../components/imessage/message-thread';
-import { PermissionGate } from '../components/imessage/permission-gate';
 import { SyncLabel } from '../components/imessage/sync-label';
 import { SyncProblem } from '../components/imessage/sync-problem';
 import { useChatDb } from '../components/imessage/use-chat-db';
 import { useHiddenChats } from '../components/imessage/use-hidden-chats';
 import { PageHeader } from '../components/shell/page-header';
-import { getPermissionStatus } from '../lib/api';
 import { syncNow } from '../lib/bridge';
 import { buttonClass } from '../lib/button-class';
 import { useAppStore } from '../lib/store';
 
 export const Route = createFileRoute('/imessage')({ component: IMessagePage });
-
-function recheckPermission() {
-  void getPermissionStatus().then((status) => useAppStore.getState().applyPermission(status));
-}
 
 function refreshAndIndex(reload: () => Promise<void>) {
   void reload();
@@ -31,7 +26,6 @@ function refreshAndIndex(reload: () => Promise<void>) {
 function IMessagePage() {
   const capabilities = useAppStore((s) => s.capabilities);
   const permission = useAppStore((s) => s.permission);
-  const wasRevoked = useAppStore((s) => s.permissionWasRevoked);
 
   const enabled = permission !== undefined && permission.state !== 'denied';
   const chatDb = useChatDb(enabled);
@@ -57,9 +51,7 @@ function IMessagePage() {
   }
 
   if (permission.state === 'denied') {
-    return (
-      <PermissionGate status={permission} wasRevoked={wasRevoked} onRecheck={recheckPermission} />
-    );
+    return <AccessScreen status={permission} />;
   }
 
   return (

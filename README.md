@@ -35,7 +35,7 @@ BETTER_AUTH_URL=https://overlook.sh bun run app:build --bundles app \
 
 The app is written to `src-tauri/target/release/bundle/macos/Overlook.app`.
 
-- `BETTER_AUTH_URL` sets the default server. Without it the app uses `http://localhost:3002`; you can also change the server under "Advanced" on the sign-in screen.
+- `BETTER_AUTH_URL` sets the server. Without it the app uses `http://localhost:3002`.
 - The `--config` override skips the update archive, which needs a signing key.
 - The result is not signed with a Developer ID, so macOS may ask for Full Disk Access again after each rebuild. It has the same bundle identifier as the released app and shares its data folder.
 
@@ -64,7 +64,7 @@ React is in `src/`, Rust in `src-tauri/`. CI runs the checks on Linux. The tests
 
 ### Full Disk Access in development
 
-macOS never prompts for Full Disk Access, so the app detects the state and points you to System Settings.
+macOS never prompts for Full Disk Access, so the app detects the state, opens System Settings and shows a card with the app to drag into the list (`access_guide/`). A dev build has no app to drag, so it shows no card.
 
 With `bun run app`, macOS credits file access to your **terminal**, not to the app. Granting access to the development binary does nothing. There are two ways to work:
 

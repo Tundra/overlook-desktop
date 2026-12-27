@@ -19,6 +19,7 @@ This describes the code in this repository. Each claim names the file it comes f
 | Messages | `~/Library/Messages/chat.db` | Opened with `SQLITE_OPEN_READ_ONLY` and `PRAGMA query_only` (`chatdb/mod.rs`) |
 | Contacts | `~/Library/Application Support/AddressBook/AddressBook-v22.abcddb`, and the same file in each folder under `Sources/` | Opened the same way. Reads names, organizations, phone numbers and email addresses (`addressbook.rs`) |
 | Full Disk Access check | `chat.db`, every 3 seconds. If it looks missing, also `~/Library/Application Support/com.apple.TCC/TCC.db` | Opened to see whether macOS allows it. The contents of `TCC.db` are never read (`permissions.rs`, `lib.rs`) |
+| Position of the System Settings window | The macOS window list, while the guide for turning on Full Disk Access is open | To put the guide next to it. Window titles and contents are not read (`access_guide/settings_window.rs`) |
 | Its own login item | `~/Library/LaunchAgents/Overlook.plist` | Read, and rewritten if it points at an old copy of the app (`autostart.rs`) |
 
 - From Messages it reads message text, dates, senders, chats, participants, and the name and type of attachments. It does not open attachment files (`chatdb/sync_queries.rs`, `chatdb/queries.rs`).
@@ -55,7 +56,7 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 | `overlook.sh/download/desktop-latest.json`, then `crm.tundraspace.com/download/desktop-latest.json` if the first gives no usable answer | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
-`crm.tundraspace.com` is Overlook's previous domain. The server URL can be changed under "Advanced" on the sign-in screen. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
+`crm.tundraspace.com` is Overlook's previous domain. The server URL is set when the app is built. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
 
 Requests to the server follow a redirect only within the same scheme, host and port, so the device token and your data are not passed on to another site (`server.rs`). The link does not follow redirects.
 

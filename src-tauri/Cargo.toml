@@ -1,6 +1,6 @@
 [package]
 name = "crm-desktop"
-version = "0.25.3"
+version = "0.26.0"
 description = "Overlook for Mac: lets your AI assistants query your local iMessage history"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -41,7 +41,13 @@ llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "feebf1
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSProcessInfo", "NSString", "NSObject", "NSURL"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAccessibility", "NSAccessibilityProtocols", "NSBezierPath", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSKeyValueCoding", "NSObject", "NSProcessInfo", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSValue", "NSEnumerator"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CAAnimation", "CALayer", "CAMediaTiming", "CAMediaTimingFunction"] }
 
 # Hardware SHA-256: the search model (310 MB) is hashed each time it is loaded.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]

@@ -15,7 +15,7 @@
 //! 2. **The grant usually needs a relaunch.** TCC evaluates the responsible
 //!    process at launch, which is why System Settings offers "Quit & Reopen"
 //!    when you flip the switch. We keep polling in case the running process does
-//!    pick it up, and always offer a restart button.
+//!    pick it up, and offer a restart button once the user has been there.
 
 #[cfg(target_os = "macos")]
 use std::io::ErrorKind;
@@ -227,12 +227,24 @@ pub fn open_settings() -> Result<(), String> {
     Err(last_error)
 }
 
-/// Reveal the app (or dev binary) in Finder so it can be dragged into the list.
-/// Needed because the `+` button opens a file picker that hides `.app` internals
-/// and, under `tauri dev`, a path inside `target/debug` nobody wants to type.
+/// Reveal the app (or dev binary) in Finder.
 #[cfg(target_os = "macos")]
 pub fn reveal_grant_target() -> Result<(), String> {
     crate::platform::reveal_in_finder(&grant_target(&std::env::current_exe().unwrap_or_default()))
+}
+
+/// The app bundle to drop on the Full Disk Access list. None where a grant could not work: a dev
+/// binary, or a temporary copy that macOS made.
+#[cfg(target_os = "macos")]
+pub fn draggable_app() -> Option<PathBuf> {
+    draggable_bundle(&std::env::current_exe().ok()?)
+}
+
+#[cfg(target_os = "macos")]
+fn draggable_bundle(exe: &Path) -> Option<PathBuf> {
+    let target = grant_target(exe);
+    let is_app = target.extension().is_some_and(|e| e == "app");
+    (is_app && !is_translocated(exe)).then_some(target)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -303,6 +315,21 @@ mod tests {
         assert!(!is_translocated(Path::new(
             "/Users/x/code/overlook/src-tauri/target/debug/foo"
         )));
+    }
+
+    #[test]
+    fn only_an_installed_app_is_offered_for_dragging() {
+        assert_eq!(
+            draggable_bundle(Path::new("/Applications/Foo.app/Contents/MacOS/foo")),
+            Some(PathBuf::from("/Applications/Foo.app"))
+        );
+        assert_eq!(draggable_bundle(Path::new("/tmp/target/debug/foo")), None);
+        assert_eq!(
+            draggable_bundle(Path::new(
+                "/private/var/folders/0y/x/T/AppTranslocation/AA/d/Foo.app/Contents/MacOS/foo"
+            )),
+            None
+        );
     }
 
     #[test]

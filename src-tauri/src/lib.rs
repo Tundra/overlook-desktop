@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod access_guide;
 pub mod activity;
 pub mod addressbook;
 pub mod autostart;
@@ -58,6 +60,10 @@ const PERMISSION_POLL: Duration = Duration::from_secs(3);
 /// `PermissionStatus`.
 #[cfg(target_os = "macos")]
 const PERMISSION_EVENT: &str = "permission-changed";
+
+/// Emitted as the drag guide moves on: `dropped`, `refused` or `closed`.
+#[cfg(target_os = "macos")]
+const ACCESS_GUIDE_EVENT: &str = "access-guide";
 
 /// Emitted when the launch-time account backfill lands. Payload is `AccountInfo`.
 const ACCOUNT_EVENT: &str = "account-changed";
@@ -123,18 +129,60 @@ fn permission_status() -> PermissionStatus {
     current_permission_status()
 }
 
+/// Returns whether the drag guide was opened with it.
 #[tauri::command]
-fn open_full_disk_access_settings() -> CommandResult<()> {
+fn open_full_disk_access_settings(app: AppHandle) -> CommandResult<bool> {
     // Probe first: macOS only lists an app under Full Disk Access once it has
     // actually attempted a protected read, so this makes the entry more likely
     // to already be there when System Settings opens.
     let _ = permissions::check(&chatdb::resolve_db_path());
-    permissions::open_settings()
+    permissions::open_settings()?;
+    Ok(show_access_guide(&app))
 }
 
+#[cfg(target_os = "macos")]
+fn show_access_guide(app: &AppHandle) -> bool {
+    let Some(bundle) = permissions::draggable_app() else {
+        return false;
+    };
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let on_progress = move |progress| report_access_guide(&handle, progress);
+        access_guide::show(&bundle, Box::new(on_progress));
+    })
+    .is_ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_access_guide(_app: &AppHandle) -> bool {
+    false
+}
+
+/// The user moved on from the screen that opened the guide.
 #[tauri::command]
-fn reveal_app_in_finder() -> CommandResult<()> {
-    permissions::reveal_grant_target()
+fn close_access_guide(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(|| {
+        access_guide::hide();
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "macos")]
+fn report_access_guide(app: &AppHandle, progress: access_guide::Progress) {
+    use access_guide::Progress;
+
+    let step = match progress {
+        Progress::Dropped => "dropped",
+        Progress::Refused => "refused",
+        Progress::Dismissed | Progress::SettingsClosed => "closed",
+    };
+    let _ = app.emit(ACCESS_GUIDE_EVENT, step);
+    // They came from this window, and it now shows what to do next.
+    if progress == Progress::SettingsClosed {
+        tray::show_main_window(app);
+    }
 }
 
 /// Relaunch. Granting Full Disk Access generally does not reach an already
@@ -416,8 +464,23 @@ fn watch_permission(app: AppHandle) {
                 }
             }
 
+            if status.state != AccessState::Denied {
+                finish_access_guide(&app);
+            }
+
             previous = status.state;
             let _ = app.emit(PERMISSION_EVENT, status);
+        }
+    });
+}
+
+/// Access arrived, so bring the user back from System Settings.
+#[cfg(target_os = "macos")]
+fn finish_access_guide(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if access_guide::hide() {
+            tray::show_main_window(&handle);
         }
     });
 }
@@ -506,7 +569,7 @@ pub fn run() {
             db_status,
             permission_status,
             open_full_disk_access_settings,
-            reveal_app_in_finder,
+            close_access_guide,
             restart_app,
             check_for_updates,
             updates::install_update,

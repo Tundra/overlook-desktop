@@ -33,6 +33,8 @@ interface AppStore {
   bridge?: BridgeStatus;
   permission?: PermissionStatus;
   permissionWasRevoked: boolean;
+  /** "Not now" on the full-screen access step; asked again at the next launch. */
+  accessSkipped: boolean;
   /** Installed, and waiting for a restart. */
   updateVersion?: string;
   /** Found by a check the user asked for. */
@@ -51,6 +53,7 @@ interface AppStore {
   applyAiPaused: (aiPaused: boolean) => void;
   applyCloudStorage: (cloudStorage: boolean) => void;
   applyPermission: (permission: PermissionStatus) => void;
+  skipAccess: () => void;
   setUpdateVersion: (version: string) => void;
   setAvailableVersion: (version: string | undefined) => void;
   setUpdatedVersion: (version: string | undefined) => void;
@@ -63,6 +66,7 @@ interface AppStore {
 export const useAppStore = create<AppStore>((set) => ({
   themePreference: loadThemePreference(),
   permissionWasRevoked: false,
+  accessSkipped: false,
   isUninstallOpen: false,
   chatDb: { conversations: [], messages: [], hasMore: false },
   sources: {},
@@ -83,6 +87,7 @@ export const useAppStore = create<AppStore>((set) => ({
           : s.permissionWasRevoked ||
             (s.permission?.state === 'granted' && permission.state === 'denied'),
     })),
+  skipAccess: () => set({ accessSkipped: true }),
   setUpdateVersion: (version) => set({ updateVersion: version }),
   setAvailableVersion: (availableVersion) => set({ availableVersion }),
   setUpdatedVersion: (updatedVersion) => set({ updatedVersion }),
