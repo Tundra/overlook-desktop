@@ -12,7 +12,6 @@ import {
   onCloudStorage,
   onIndexStatus,
   onSyncStatus,
-  onUninstallRequested,
   onUpdateAvailable,
   onUpdateReady,
 } from './bridge';
@@ -46,7 +45,6 @@ export function useTauriEvents() {
     void onSyncStatus((sync) => useAppStore.getState().applySyncStatus(sync)).then(track);
     void onAiPaused((paused) => useAppStore.getState().applyAiPaused(paused)).then(track);
     void onCloudStorage((on) => useAppStore.getState().applyCloudStorage(on)).then(track);
-    void onUninstallRequested(() => useAppStore.getState().setUninstallOpen(true)).then(track);
     void onAccountChange((account) => useAppStore.getState().setAccount(account)).then(track);
     void onUpdateReady((version) => useAppStore.getState().setUpdateVersion(version)).then(track);
     void onUpdateAvailable((version) => useAppStore.getState().setAvailableVersion(version)).then(

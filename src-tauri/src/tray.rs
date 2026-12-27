@@ -5,12 +5,12 @@ use std::sync::{Mutex, PoisonError};
 
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Manager, Wry};
 
 use crate::embed::supervisor::IndexStatus;
 use crate::state::StateStore;
-use crate::{link, sync, tray_indicator, uninstall, updates};
+use crate::{link, sync, tray_indicator, updates};
 
 const TRAY_ID: &str = "main";
 /// Larger than the menu bar needs, so the ring stays sharp on a Retina display.
@@ -118,9 +118,6 @@ pub fn init(app: &App) -> tauri::Result<()> {
             &ai_pause_item,
             &MenuItemBuilder::with_id("update", "Check for updates").build(app)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id("uninstall", "Uninstall Overlook…")
-                .enabled(uninstall::available())
-                .build(app)?,
             &MenuItemBuilder::with_id("quit", "Quit Overlook").build(app)?,
         ])
         .build()?;
@@ -140,7 +137,6 @@ pub fn init(app: &App) -> tauri::Result<()> {
             "Overlook"
         })
         .menu(&menu)
-        .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
             "sync" => sync::request_sync(app),
@@ -149,19 +145,8 @@ pub fn init(app: &App) -> tauri::Result<()> {
                 link::set_ai_paused(app, !paused);
             }
             "update" => updates::check_now(app.clone()),
-            "uninstall" => uninstall::request(app),
             "quit" => app.exit(0),
             _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main_window(tray.app_handle());
-            }
         })
         .build(app)?;
 

@@ -1,6 +1,6 @@
 [package]
 name = "overlook"
-version = "0.27.0"
+version = "0.27.1"
 description = "Overlook for Mac: lets your AI assistants query your local iMessage history"
 license = "GPL-3.0-only"
 edition = "2021"

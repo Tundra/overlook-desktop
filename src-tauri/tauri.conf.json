@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Overlook",
   "mainBinaryName": "overlook",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "identifier": "sh.overlook.desktop",
   "build": {
     "beforeDevCommand": "bun run dev",

@@ -6,24 +6,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::activity::ActivityLog;
+use crate::autostart;
 use crate::data_dir::DataDir;
 use crate::embed::supervisor::IndexRuntime;
 use crate::local_data::{self, Removal, StoreTurn};
 use crate::state::StateStore;
 use crate::store::Store;
-use crate::{autostart, tray};
-
-/// The menu bar asks the window to show its uninstall dialog.
-const REQUESTED_EVENT: &str = "uninstall-requested";
-
-pub fn request(app: &AppHandle) {
-    tray::show_main_window(app);
-    let _ = app.emit(REQUESTED_EVENT, ());
-}
 
 /// `None` for a bare binary, as under `tauri dev`.
 fn bundle() -> Option<PathBuf> {

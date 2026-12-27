@@ -10,7 +10,6 @@ const INDEX_STATUS_EVENT = 'index-status';
 const AI_ACTIVITY_EVENT = 'ai-activity';
 const AI_PAUSED_EVENT = 'ai-paused';
 const CLOUD_STORAGE_EVENT = 'cloud-storage';
-const UNINSTALL_REQUESTED_EVENT = 'uninstall-requested';
 
 export interface SyncStatus {
   state: 'idle' | 'syncing' | 'error' | 'unpaired' | '';
@@ -188,11 +187,6 @@ export function signOut(removal: LocalDataRemoval): Promise<void> {
 /** Quits the app when done, so it only settles by rejecting. */
 export function uninstallApp(removal: LocalDataRemoval): Promise<void> {
   return invoke('uninstall', { ...removal });
-}
-
-/** Fires when the user picks "Uninstall Overlook…" in the menu bar. */
-export function onUninstallRequested(handler: () => void): Promise<UnlistenFn> {
-  return listen(UNINSTALL_REQUESTED_EVENT, () => handler());
 }
 
 /** Fires when the account's own setting, or a delete on the web, moved the cloud copy switch. */
