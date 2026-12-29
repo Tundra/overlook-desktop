@@ -19,7 +19,7 @@ An Apple silicon Mac. The minimum macOS version in `src-tauri/tauri.conf.json` i
 
 ## Install
 
-Download `Overlook.dmg` from the [latest release](https://github.com/Tundra/overlook-desktop/releases/latest) or [overlook.sh](https://overlook.sh). Both are the same file.
+Download `Overlook.dmg` from the [latest release](https://github.com/Tundra/overlook-desktop/releases/latest) or [overlook.sh](https://overlook.sh). Both give you the same file.
 
 Open the file and drag Overlook to Applications. Then open the app. It guides you to allow Full Disk Access. Overlook updates itself.
 
@@ -43,13 +43,21 @@ The app is written to `src-tauri/target/release/bundle/macos/Overlook.app`.
 
 ## How releases are built
 
-We build, sign and notarize each release in a private build pipeline. The pipeline uses the source code from the matching version tag here. It then attaches `Overlook.dmg` to the release in this repository.
+This repository builds its own releases. The steps are in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and each run is public under Actions.
 
-Right now, you have to trust that the download matches the source code here. The build does not run in this repository. We also do not offer reproducible builds, so you cannot rebuild the app yourself to verify a match.
+1. A new version arrives on `main`.
+2. GitHub's machines run the checks and build the app. They sign it, and Apple notarizes it.
+3. If everything passes, the workflow publishes the release and tags the source it was built from.
 
-We plan to move the release build here.
+Each release also gets an attestation. This is GitHub's signed record of which source and workflow made the file. Releases from 0.27.4 on have one. To check your download, use the [GitHub CLI](https://cli.github.com):
 
-This repository is a mirror of a folder in a private monorepo, updated on every merge.
+```sh
+gh attestation verify Overlook.dmg --repo Tundra/overlook-desktop
+```
+
+Builds are not reproducible: if you build the app yourself, your file will differ from ours.
+
+This repository is a mirror of a folder in a private monorepo, updated on every merge that changes the app.
 
 ## Development
 

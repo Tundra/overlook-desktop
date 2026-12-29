@@ -53,7 +53,8 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 | Destination | When | What for |
 | --- | --- | --- |
 | Your Overlook server, `https://overlook.sh` in release builds | From sign-in on | Everything under "The link" and "HTTP requests" below |
-| `overlook.sh/download/desktop-latest.json` | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | Updates (`updates.rs`, `tauri.conf.json`) |
+| `overlook.sh/download/desktop-latest.json` | 60 seconds after launch and every 6 hours, signed in or not, and when you press "Check for updates" | The update check. It is forwarded to the newest release on `github.com/Tundra/overlook-desktop` (`updates.rs`, `tauri.conf.json`) |
+| `github.com`, and the download host it redirects to (`release-assets.githubusercontent.com` in December 2026) | On every update check, and when there is an update to download | The update details and the update file (`updates.rs`, `.github/workflows/ci.yml`) |
 | `huggingface.co`, and wherever it redirects the download | Once, after you sign in and there are messages to index | The search model (`embed/model.rs`) |
 
 The server URL is set when the app is built. It must be `https://`; plain `http://` is accepted only for a server on the same Mac (`localhost`, `127.0.0.1` or `[::1]`). The address can contain only letters, digits, and `: / - . _ ~ [ ]`, because the app shows it in commands you copy into a terminal. A saved address that breaks this rule signs the Mac out when the app starts (`server.rs`, `state.rs`).
@@ -152,6 +153,8 @@ The model runs in a separate process on your Mac. That process is this same app 
 
 Release builds check for updates and **install them automatically**. If the window is hidden the app then restarts itself; if it is open, it asks you to restart. "Check for updates" asks before it installs anything (`updates.rs`, `relaunch.rs`).
 
-The updater accepts a download only if its signature matches the public key in `tauri.conf.json` and was made for the version being offered, so an older release cannot be passed off as a newer one. This is separate from Apple's code signing. The check is a plain request without an account or device token, but the server sees your IP address.
+The updater accepts a download only if its signature matches the public key in `tauri.conf.json` and was made for the version being offered, so an older release cannot be passed off as a newer one. This is separate from Apple's code signing.
+
+The check goes to `overlook.sh/download/desktop-latest.json`, which forwards it to the newest release on `github.com/Tundra/overlook-desktop`. The update file is downloaded from GitHub too: from `github.com` and the download host it redirects to. **So both the Overlook server and GitHub see your IP address.** No account or device token is sent to either.
 
 Automatic updates mean that you trust whoever holds that signing key with future versions of the app, not just the version you read.

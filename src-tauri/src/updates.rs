@@ -1,6 +1,6 @@
-//! Background auto-update against the static manifest the server hosts
-//! (`/download/desktop-latest.json`). Updates are minisign-verified by the
-//! updater plugin — independent of Apple code signing and notarization.
+//! Background auto-update. The server forwards `/download/desktop-latest.json`
+//! to the manifest in the newest GitHub release. Updates are minisign-verified
+//! by the updater plugin — independent of Apple code signing and notarization.
 //! See `docs/data-flow.md`.
 
 use std::time::Duration;
