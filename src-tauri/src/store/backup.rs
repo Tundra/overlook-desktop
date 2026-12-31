@@ -3,17 +3,25 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension};
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use diesel::sql_types::Text;
+use diesel::sqlite::SqliteConnection;
+use rusqlite::{ErrorCode, OptionalExtension as _};
 
-use super::ingest::message_sequence;
-use super::schema::{META_FEED_EPOCH, META_WATERMARK, SCHEMA_VERSION};
-use super::{open_current, open_reader, remove_files, schema_version, Store, StoreError};
+use super::ingest::{imessage_stream, save_cursor};
+use super::query::message_count;
+use super::schema::{conversation, conversation_message, store_state};
+use super::sql::{new_epoch, random};
+use super::{migrate, open_current, open_reader, remove_files, Store, StoreError};
 use crate::private_fs;
+use crate::sources::imessage::{Cursor, CHANNEL};
+use crate::sources::SenderType;
 
 pub const EXTENSION: &str = "overlookbackup";
 
 /// Enough to tell two Messages databases apart without reading every row.
-const SAMPLE: usize = 500;
+const SAMPLE: i64 = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
@@ -30,15 +38,27 @@ pub enum BackupError {
     #[error("Not enough free disk space.")]
     DiskFull,
     #[error("{0}")]
-    Store(#[from] StoreError),
+    Store(StoreError),
+}
+
+impl From<StoreError> for BackupError {
+    fn from(error: StoreError) -> Self {
+        match error.sqlite_code() {
+            Some(ErrorCode::DiskFull) => Self::DiskFull,
+            _ => Self::Store(error),
+        }
+    }
+}
+
+impl From<diesel::result::Error> for BackupError {
+    fn from(error: diesel::result::Error) -> Self {
+        StoreError::from(error).into()
+    }
 }
 
 impl From<rusqlite::Error> for BackupError {
     fn from(error: rusqlite::Error) -> Self {
-        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
-            return Self::DiskFull;
-        }
-        Self::Store(error.into())
+        StoreError::from(error).into()
     }
 }
 
@@ -62,17 +82,23 @@ fn copy_into(store: &Store, partial: &Path) -> Result<(), BackupError> {
     // Created here, because SQLite would make it readable by other accounts.
     let file = private_fs::recreate(partial)?;
     // Its own connection, so a long copy holds up neither the link nor ingest.
-    let conn = open_reader(store.path())?;
+    let mut conn = open_reader(store.path())?;
     // Still opened read-only; `query_only` would also forbid writing the copy.
-    conn.pragma_update(None, "query_only", false)?;
-    conn.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
+    conn.batch_execute("PRAGMA query_only = OFF")?;
+    diesel::sql_query("VACUUM INTO ?")
+        .bind::<Text, _>(partial.to_string_lossy())
+        .execute(&mut conn)?;
     file.sync_all()?;
     Ok(())
 }
 
 /// Replaces the store with the backup at `from`, which is only read. Everything is checked on a
 /// copy first, so a refused backup leaves the store as it was. The indexer must be stopped.
-pub fn restore(store: &Store, from: &Path, chat_db: &Connection) -> Result<(), BackupError> {
+pub fn restore(
+    store: &Store,
+    from: &Path,
+    chat_db: &rusqlite::Connection,
+) -> Result<(), BackupError> {
     let incoming = incoming(store.path());
     let restored = prepare(from, &incoming, chat_db).and_then(|()| {
         store.while_closed(|path| {
@@ -92,67 +118,67 @@ pub(super) fn incoming(store: &Path) -> PathBuf {
     private_fs::with_suffix(store, ".restoring")
 }
 
-fn prepare(from: &Path, incoming: &Path, chat_db: &Connection) -> Result<(), BackupError> {
+fn prepare(
+    from: &Path,
+    incoming: &Path,
+    chat_db: &rusqlite::Connection,
+) -> Result<(), BackupError> {
     remove_files(incoming)?;
     std::io::copy(
         &mut File::open(from)?,
         &mut private_fs::create_new(incoming)?,
     )?;
 
-    match open_reader(incoming).and_then(|conn| schema_version(&conn)) {
-        Ok(Some(version)) if version > SCHEMA_VERSION => return Err(BackupError::TooNew),
-        Ok(Some(_)) => {}
-        _ => return Err(BackupError::NotABackup),
-    }
-    let conn = open_current(incoming)?.ok_or(BackupError::NotABackup)?;
-    let intact: String = conn
-        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+    let mut conn = match open_current(incoming, &migrate::embedded()?) {
+        Err(StoreError::TooNew) => return Err(BackupError::TooNew),
+        opened => opened?.ok_or(BackupError::NotABackup)?,
+    };
+    let intact: String = diesel::dsl::sql::<Text>("PRAGMA quick_check(1)")
+        .get_result(&mut conn)
         .map_err(|_| BackupError::NotABackup)?;
     if intact != "ok" {
         return Err(BackupError::NotABackup);
     }
-    check_history(&conn, chat_db)?;
+    check_history(&mut conn, chat_db)?;
 
     // The server's position belongs to the store being replaced; a new epoch makes it start over.
-    conn.execute(
-        "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = ?1",
-        [META_FEED_EPOCH],
-    )?;
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    diesel::update(store_state::table)
+        .set(store_state::feed_epoch.eq(new_epoch()))
+        .execute(&mut conn)?;
+    // The backup's position is a row number, which another Mac gives to another message.
+    let stream = imessage_stream(&mut conn)?;
+    save_cursor(&mut conn, stream.id, Cursor::default())?;
+    conn.batch_execute("PRAGMA wal_checkpoint(TRUNCATE)")?;
     Ok(())
 }
 
-/// The store names messages by their row in chat.db, so it only fits the history it was built from.
-fn check_history(backup: &Connection, chat_db: &Connection) -> Result<(), BackupError> {
-    let watermark: i64 = backup.query_row(
-        "SELECT value FROM meta WHERE key = ?1",
-        [META_WATERMARK],
-        |r| r.get(0),
-    )?;
-    if message_sequence(chat_db).is_some_and(|sequence| sequence < watermark) {
-        return Err(BackupError::OtherHistory);
-    }
-
-    let mut sample = backup.prepare("SELECT id, guid FROM message ORDER BY random() LIMIT ?1")?;
-    let sampled: Vec<(i64, String)> = sample
-        .query_map([i64::try_from(SAMPLE).unwrap_or(i64::MAX)], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    if sampled.is_empty() {
+/// People who share a chat have the same guids, so only messages the owner sent tell them apart.
+fn check_history(
+    backup: &mut SqliteConnection,
+    chat_db: &rusqlite::Connection,
+) -> Result<(), BackupError> {
+    if message_count(backup)? == 0 {
         return Err(BackupError::Empty);
     }
-    let mut lookup = chat_db.prepare("SELECT guid FROM message WHERE ROWID = ?1")?;
+    let sent: Vec<String> = conversation_message::table
+        .inner_join(conversation::table)
+        .filter(conversation::channel.eq(CHANNEL))
+        .filter(conversation_message::sender_type.eq(SenderType::Me.as_str()))
+        .order(random())
+        .limit(SAMPLE)
+        .select(conversation_message::external_message_id)
+        .load(backup)?;
+    let mut lookup = chat_db.prepare("SELECT is_from_me FROM message WHERE guid = ?1")?;
     let (mut same, mut different) = (0_usize, 0_usize);
-    for (id, guid) in &sampled {
+    for guid in &sent {
         // One deleted from Messages since says nothing either way.
-        let Some(current) = lookup
-            .query_row([id], |r| r.get::<_, Option<String>>(0))
+        let Some(is_from_me) = lookup
+            .query_row([guid], |r| r.get::<_, Option<bool>>(0))
             .optional()?
         else {
             continue;
         };
-        if current.as_ref() == Some(guid) {
+        if is_from_me.unwrap_or(false) {
             same += 1;
         } else {
             different += 1;

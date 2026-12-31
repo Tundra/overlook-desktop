@@ -13,7 +13,7 @@ use crate::activity::ActivityLog;
 use crate::data_dir::DataDir;
 use crate::embed::supervisor::IndexRuntime;
 use crate::state::StateStore;
-use crate::store::{backup, Store};
+use crate::store::{backup, query, Store};
 use crate::{chatdb, link, platform, private_fs, sync};
 
 /// Replacing or deleting the store takes turns with reading Messages into it and with backups.
@@ -64,11 +64,7 @@ pub fn status(store: &Store, data: &DataDir) -> LocalDataStatus {
     if !store.path().exists() {
         return without_messages;
     }
-    let count = store.read(|conn| {
-        let messages: i64 = conn.query_row("SELECT count(*) FROM message", [], |r| r.get(0))?;
-        Ok(messages)
-    });
-    let messages = match count {
+    let messages = match store.read(query::message_count) {
         Ok(0) => return without_messages,
         Ok(messages) => Some(messages),
         Err(_) => None,

@@ -1,26 +1,27 @@
-//! chat.db -> store. Messages drain by ROWID from the store's own watermark;
-//! contact names and the chat directory are diffed against what is stored, so
-//! an idle pass writes nothing.
-//!
-//! Edits, unsends and single-message deletions of already-ingested messages
-//! are not picked up.
+//! Messages -> store. Edits, unsends and single deletions of stored messages are not picked up.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use diesel::prelude::*;
+use diesel::sqlite::SqliteConnection;
+use diesel::upsert::excluded;
+use rusqlite::OptionalExtension as _;
+use serde_json::{Map, Value};
 
 use super::chunk;
-use super::query::{Attachment, Participant};
-use super::schema::META_WATERMARK;
+use super::schema::{
+    contact_name, conversation, conversation_message, conversation_participant, source_account,
+    source_stream,
+};
 use super::StoreError;
 use crate::addressbook::Names;
-use crate::chatdb::handle;
-use crate::chatdb::sync_queries::{
-    list_chat_summaries, list_messages_after, ChatSummary, SyncMessage,
-};
-use crate::chatdb::time::iso_from_unix_ms;
+use crate::sources::imessage::{self, Cursor};
+use crate::sources::{SourceConversationRecord, SourceMessageRecord};
 
 const MESSAGE_BATCH: u32 = 2000;
+
+/// Where a conversation's title is in its `metadata`.
+pub(super) const NAME: &str = "name";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IngestOutcome {
@@ -38,25 +39,30 @@ impl IngestOutcome {
 }
 
 pub fn run(
-    store: &mut Connection,
-    chat_db: &Connection,
+    store: &mut SqliteConnection,
+    chat_db: &rusqlite::Connection,
     names: &Names,
 ) -> Result<IngestOutcome, StoreError> {
-    let stored_up_to = watermark(store)?;
-    let rebuilt = message_sequence(chat_db).is_some_and(|sequence| sequence < stored_up_to);
+    let stream = imessage_stream(store)?;
+    let rebuilt =
+        message_sequence(chat_db).is_some_and(|sequence| sequence < stream.cursor.message_row_id);
     if rebuilt {
-        let tx = store.transaction()?;
-        tx.execute("DELETE FROM message", [])?;
-        chunk::forget_all(&tx)?;
-        set_watermark(&tx, 0)?;
-        tx.commit()?;
+        store.immediate_transaction(|tx| {
+            forget_messages(tx, stream.account_id)?;
+            save_cursor(tx, stream.id, Cursor::default())
+        })?;
     }
 
-    // Messages before chats: every stored message then has its chat in the later summary read.
-    let messages_added = drain_messages(store, chat_db)?;
+    let (mut messages_added, mut chats_changed) = drain_messages(store, chat_db, names)?;
     refresh_contact_names(store, names)?;
-    let chats_changed = refresh_chats(store, chat_db, names)?;
-    // After names and chats, so windows carry sender names and group titles.
+    let applied = sync_conversations(store, &stream, chat_db, names)?;
+    chats_changed += applied.changed;
+    if applied.rewound {
+        let (messages, chats) = drain_messages(store, chat_db, names)?;
+        messages_added += messages;
+        chats_changed += chats;
+    }
+    // After names and conversations, so windows carry sender names and group titles.
     chunk::rebuild_dirty(store)?;
 
     Ok(IngestOutcome {
@@ -67,7 +73,7 @@ pub fn run(
 }
 
 /// The ROWID high-water mark. Unlike `MAX(ROWID)` it never drops when the newest message is deleted.
-pub(super) fn message_sequence(chat_db: &Connection) -> Option<i64> {
+fn message_sequence(chat_db: &rusqlite::Connection) -> Option<i64> {
     chat_db
         .query_row(
             "SELECT seq FROM sqlite_sequence WHERE name = 'message'",
@@ -79,275 +85,403 @@ pub(super) fn message_sequence(chat_db: &Connection) -> Option<i64> {
         .flatten()
 }
 
-fn watermark(store: &Connection) -> Result<i64, StoreError> {
-    Ok(store.query_row(
-        "SELECT value FROM meta WHERE key = ?1",
-        [META_WATERMARK],
-        |r| r.get(0),
-    )?)
+pub(super) struct Stream {
+    pub id: i64,
+    pub account_id: i64,
+    pub cursor: Cursor,
 }
 
-fn set_watermark(store: &Connection, row_id: i64) -> Result<(), StoreError> {
-    store.execute(
-        "UPDATE meta SET value = ?2 WHERE key = ?1",
-        params![META_WATERMARK, row_id],
-    )?;
+pub(super) fn imessage_stream(store: &mut SqliteConnection) -> Result<Stream, StoreError> {
+    let (id, account_id, cursor): (i64, i64, String) = source_stream::table
+        .inner_join(source_account::table)
+        .filter(source_account::provider.eq(imessage::PROVIDER))
+        .filter(source_stream::kind.eq(imessage::STREAM))
+        .select((
+            source_stream::id,
+            source_stream::source_account_id,
+            source_stream::cursor,
+        ))
+        .first(store)?;
+    Ok(Stream {
+        id,
+        account_id,
+        cursor: serde_json::from_str(&cursor)?,
+    })
+}
+
+pub(super) fn save_cursor(
+    store: &mut SqliteConnection,
+    stream_id: i64,
+    cursor: Cursor,
+) -> Result<(), StoreError> {
+    diesel::update(source_stream::table.find(stream_id))
+        .set(source_stream::cursor.eq(serde_json::to_string(&cursor)?))
+        .execute(store)?;
     Ok(())
 }
 
-fn drain_messages(store: &mut Connection, chat_db: &Connection) -> Result<usize, StoreError> {
-    let mut added = 0;
-    let mut after = watermark(store)?;
-    loop {
-        let page = list_messages_after(chat_db, after, MESSAGE_BATCH)?;
-        let Some(last) = page.last() else {
-            return Ok(added);
-        };
-        after = last.row_id;
+fn forget_messages(tx: &mut SqliteConnection, account_id: i64) -> Result<(), StoreError> {
+    let conversations = conversation::table
+        .filter(conversation::external_account_id.eq(account_id))
+        .select(conversation::id);
+    chunk::forget(tx, account_id)?;
+    diesel::delete(
+        conversation_message::table
+            .filter(conversation_message::conversation_id.eq_any(conversations)),
+    )
+    .execute(tx)?;
+    Ok(())
+}
 
-        let tx = store.transaction()?;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR IGNORE INTO message
-                    (id, guid, chat_guid, sender_handle, is_from_me, body, attachments,
-                     delivered_at, is_reaction)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )?;
-            for message in page.iter().filter(|m| is_storable(m)) {
-                let inserted = insert.execute(params![
-                    message.row_id,
-                    message.guid,
-                    message.chat_guid,
-                    message.sender_handle,
-                    message.is_from_me,
-                    message.body,
-                    attachments_json(message)?,
-                    message.delivered_at_unix_ms,
-                    message.is_reaction,
-                ])?;
-                if inserted > 0 && message.body.is_some() && !message.is_reaction {
-                    chunk::mark_dirty(&tx, &message.chat_guid, message.delivered_at_unix_ms)?;
+/// Returns how many messages were added, and how many conversations changed to hold them.
+fn drain_messages(
+    store: &mut SqliteConnection,
+    chat_db: &rusqlite::Connection,
+    names: &Names,
+) -> Result<(usize, usize), StoreError> {
+    let stream = imessage_stream(store)?;
+    let mut cursor = stream.cursor;
+    let mut ids = conversation_ids(store, stream.account_id)?;
+    let (mut added, mut chats_changed) = (0, 0);
+    while let Some(page) = imessage::messages_after(chat_db, cursor, MESSAGE_BATCH)? {
+        cursor = page.cursor;
+        let is_new =
+            |message: &SourceMessageRecord| !ids.contains_key(&message.conversation_external_id);
+        // Read after the messages, so it has every conversation they are in.
+        let conversations = page
+            .messages
+            .iter()
+            .any(is_new)
+            .then(|| imessage::conversations(chat_db, names))
+            .transpose()?;
+
+        store.immediate_transaction(|tx| {
+            if let Some(conversations) = conversations {
+                let applied = apply_conversations(tx, &stream, chat_db, &conversations)?;
+                chats_changed += applied.changed;
+                if applied.rewound {
+                    cursor = Cursor::default();
                 }
-                added += inserted;
+                ids = conversation_ids(tx, stream.account_id)?;
             }
+            added += insert_messages(tx, &ids, &page.messages)?;
+            save_cursor(tx, stream.id, cursor)
+        })?;
+    }
+    Ok((added, chats_changed))
+}
+
+fn conversation_ids(
+    store: &mut SqliteConnection,
+    account_id: i64,
+) -> Result<HashMap<String, i64>, StoreError> {
+    Ok(conversation::table
+        .filter(conversation::external_account_id.eq(account_id))
+        .select((conversation::external_conversation_id, conversation::id))
+        .load(store)?
+        .into_iter()
+        .collect())
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = conversation_message)]
+struct NewMessage<'a> {
+    conversation_id: i64,
+    external_message_id: &'a str,
+    sender_type: &'a str,
+    sender_external_id: Option<&'a str>,
+    sender_name: Option<&'a str>,
+    body: Option<&'a str>,
+    delivered_at: i64,
+    is_reaction: bool,
+    metadata: Option<String>,
+}
+
+/// Skips a message that is stored, or whose conversation is gone from the source.
+fn insert_messages(
+    tx: &mut SqliteConnection,
+    ids: &HashMap<String, i64>,
+    messages: &[SourceMessageRecord],
+) -> Result<usize, StoreError> {
+    let mut added = 0;
+    let mut dirty: HashMap<i64, i64> = HashMap::new();
+    for message in messages {
+        let Some(&conversation_id) = ids.get(&message.conversation_external_id) else {
+            continue;
+        };
+        let inserted = diesel::insert_into(conversation_message::table)
+            .values(NewMessage {
+                conversation_id,
+                external_message_id: &message.external_id,
+                sender_type: message.sender_type.as_str(),
+                sender_external_id: message.sender_external_id.as_deref(),
+                sender_name: message.sender_name.as_deref(),
+                body: message.body.as_deref(),
+                delivered_at: message.delivered_at,
+                is_reaction: message.is_reaction,
+                metadata: (!message.metadata.is_empty())
+                    .then(|| serde_json::to_string(&message.metadata))
+                    .transpose()?,
+            })
+            .on_conflict_do_nothing()
+            .execute(tx)?;
+        if inserted > 0 && message.body.is_some() && !message.is_reaction {
+            dirty
+                .entry(conversation_id)
+                .and_modify(|since| *since = message.delivered_at.min(*since))
+                .or_insert(message.delivered_at);
         }
-        set_watermark(&tx, after)?;
-        tx.commit()?;
+        added += inserted;
     }
-}
-
-fn is_storable(message: &SyncMessage) -> bool {
-    (message.body.is_some() || !message.attachments.is_empty())
-        && iso_from_unix_ms(message.delivered_at_unix_ms).is_some()
-}
-
-fn attachments_json(message: &SyncMessage) -> Result<Option<String>, StoreError> {
-    if message.attachments.is_empty() {
-        return Ok(None);
+    for (conversation_id, since) in dirty {
+        chunk::mark_dirty(tx, conversation_id, since)?;
     }
-    let attachments: Vec<Attachment> = message
-        .attachments
-        .iter()
-        .map(|a| Attachment {
-            mime_type: a.mime_type.clone(),
-            uti: a.uti.clone(),
-            name: a.name.clone(),
-        })
-        .collect();
-    Ok(Some(serde_json::to_string(&attachments)?))
+    Ok(added)
 }
 
-fn refresh_contact_names(store: &mut Connection, names: &Names) -> Result<(), StoreError> {
-    let stored: Names = {
-        let mut stmt = store.prepare("SELECT handle_norm, name FROM contact_name")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<Result<_, _>>()?
-    };
+fn refresh_contact_names(store: &mut SqliteConnection, names: &Names) -> Result<(), StoreError> {
+    let stored = contact_names(store)?;
     if stored == *names {
         return Ok(());
     }
-
-    let tx = store.transaction()?;
-    {
-        let mut upsert = tx.prepare(
-            "INSERT INTO contact_name (handle_norm, name) VALUES (?1, ?2)
-             ON CONFLICT (handle_norm) DO UPDATE SET name = excluded.name",
-        )?;
-        for (handle_norm, name) in names {
-            if stored.get(handle_norm) != Some(name) {
-                upsert.execute(params![handle_norm, name])?;
+    store.immediate_transaction(|tx| {
+        for (value_norm, name) in names {
+            if stored.get(value_norm) != Some(name) {
+                diesel::insert_into(contact_name::table)
+                    .values((
+                        contact_name::value_norm.eq(value_norm),
+                        contact_name::name.eq(name),
+                    ))
+                    .on_conflict(contact_name::value_norm)
+                    .do_update()
+                    .set(contact_name::name.eq(excluded(contact_name::name)))
+                    .execute(tx)?;
             }
         }
-        let mut delete = tx.prepare("DELETE FROM contact_name WHERE handle_norm = ?1")?;
-        for handle_norm in stored.keys().filter(|h| !names.contains_key(*h)) {
-            delete.execute([handle_norm])?;
+        for value_norm in stored.keys().filter(|value| !names.contains_key(*value)) {
+            diesel::delete(contact_name::table.find(value_norm)).execute(tx)?;
         }
-    }
-    tx.commit()?;
-    Ok(())
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct ChatRow {
-    id: i64,
-    guid: String,
-    handle: String,
-    handle_norm: Option<String>,
-    is_group: bool,
-    display_name: Option<String>,
-    group_id: Option<String>,
-    original_group_id: Option<String>,
-    contact_name: Option<String>,
-    participants: String,
-    search_text: String,
-    message_count: i64,
-    last_message_at: i64,
-}
-
-const CHAT_ROW_COLUMNS: &str = "id, guid, handle, handle_norm, is_group, display_name, group_id, \
-     original_group_id, contact_name, participants, search_text, message_count, last_message_at";
-
-fn refresh_chats(
-    store: &mut Connection,
-    chat_db: &Connection,
-    names: &Names,
-) -> Result<usize, StoreError> {
-    let wanted = list_chat_summaries(chat_db)?
-        .iter()
-        .map(|summary| chat_row(summary, names))
-        .collect::<Result<Vec<_>, _>>()?;
-    let stored = stored_chats(store)?;
-
-    let wanted_ids: HashSet<i64> = wanted.iter().map(|row| row.id).collect();
-    let wanted_guids: HashSet<&str> = wanted.iter().map(|row| row.guid.as_str()).collect();
-    let removed: Vec<&ChatRow> = stored
-        .values()
-        .filter(|row| !wanted_ids.contains(&row.id))
-        .collect();
-    let upserts: Vec<&ChatRow> = wanted
-        .iter()
-        .filter(|row| stored.get(&row.id) != Some(*row))
-        .collect();
-    if removed.is_empty() && upserts.is_empty() {
-        return Ok(0);
-    }
-
-    let tx = store.transaction()?;
-    {
-        // All deletes before any insert, so a guid can move to another ROWID.
-        let mut delete = tx.prepare("DELETE FROM chat WHERE id = ?1")?;
-        for row in removed.iter().chain(&upserts) {
-            delete.execute([row.id])?;
-        }
-        let mut insert = tx.prepare(&format!(
-            "INSERT INTO chat ({CHAT_ROW_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
-        ))?;
-        for row in &upserts {
-            insert.execute(params![
-                row.id,
-                row.guid,
-                row.handle,
-                row.handle_norm,
-                row.is_group,
-                row.display_name,
-                row.group_id,
-                row.original_group_id,
-                row.contact_name,
-                row.participants,
-                row.search_text,
-                row.message_count,
-                row.last_message_at,
-            ])?;
-        }
-        let mut forget = tx.prepare("DELETE FROM message WHERE chat_guid = ?1")?;
-        for row in &removed {
-            if !wanted_guids.contains(row.guid.as_str()) {
-                forget.execute([&row.guid])?;
-                chunk::forget_chat(&tx, &row.guid)?;
-            }
-        }
-    }
-    tx.commit()?;
-    Ok(removed.len() + upserts.len())
-}
-
-fn stored_chats(store: &Connection) -> Result<HashMap<i64, ChatRow>, StoreError> {
-    let mut stmt = store.prepare(&format!("SELECT {CHAT_ROW_COLUMNS} FROM chat"))?;
-    let rows = stmt.query_map([], |r| {
-        Ok(ChatRow {
-            id: r.get(0)?,
-            guid: r.get(1)?,
-            handle: r.get(2)?,
-            handle_norm: r.get(3)?,
-            is_group: r.get(4)?,
-            display_name: r.get(5)?,
-            group_id: r.get(6)?,
-            original_group_id: r.get(7)?,
-            contact_name: r.get(8)?,
-            participants: r.get(9)?,
-            search_text: r.get(10)?,
-            message_count: r.get(11)?,
-            last_message_at: r.get(12)?,
-        })
-    })?;
-    let mut chats = HashMap::new();
-    for row in rows {
-        let row = row?;
-        chats.insert(row.id, row);
-    }
-    Ok(chats)
-}
-
-fn chat_row(summary: &ChatSummary, names: &Names) -> Result<ChatRow, StoreError> {
-    let name_of = |value: &str| names.get(&handle::normalize(value)).cloned();
-    let group_key = |id: &Option<String>| {
-        id.clone()
-            .filter(|id| summary.is_group && !id.trim().is_empty())
-    };
-
-    let (handle_norm, contact_name, participants) = if summary.is_group {
-        let participants = summary
-            .participants
-            .iter()
-            .map(|participant| Participant {
-                handle: participant.clone(),
-                contact_name: name_of(participant),
-            })
-            .collect();
-        (None, None, participants)
-    } else {
-        (
-            Some(handle::normalize(&summary.handle)),
-            name_of(&summary.handle),
-            Vec::new(),
-        )
-    };
-
-    let mut searchable: Vec<&str> = Vec::new();
-    searchable.extend(summary.display_name.as_deref());
-    searchable.extend(contact_name.as_deref());
-    if !summary.is_group {
-        searchable.push(&summary.handle);
-    }
-    for participant in &participants {
-        searchable.push(&participant.handle);
-        searchable.extend(participant.contact_name.as_deref());
-    }
-
-    Ok(ChatRow {
-        id: summary.chat_id,
-        guid: summary.guid.clone(),
-        handle: summary.handle.clone(),
-        handle_norm,
-        is_group: summary.is_group,
-        display_name: summary.display_name.clone(),
-        group_id: group_key(&summary.group_id),
-        original_group_id: group_key(&summary.original_group_id),
-        search_text: searchable.join("\n").to_lowercase(),
-        participants: serde_json::to_string(&participants)?,
-        contact_name,
-        message_count: summary.message_count,
-        last_message_at: summary.last_message_at_unix_ms,
+        Ok(())
     })
+}
+
+pub(super) fn contact_names(store: &mut SqliteConnection) -> Result<Names, StoreError> {
+    Ok(contact_name::table
+        .select((contact_name::value_norm, contact_name::name))
+        .load(store)?
+        .into_iter()
+        .collect())
+}
+
+#[derive(Debug, PartialEq, Queryable, Selectable, Insertable, AsChangeset)]
+#[diesel(table_name = conversation)]
+struct ConversationRow {
+    channel: String,
+    external_conversation_id: String,
+    is_group: bool,
+    message_count: i64,
+    participant_count: i64,
+    last_activity_at: i64,
+    search_text: String,
+}
+
+#[derive(Debug, PartialEq, Queryable, Selectable, Insertable)]
+#[diesel(table_name = conversation_participant)]
+struct ParticipantRow {
+    position: i32,
+    kind: String,
+    value: String,
+    value_norm: String,
+    name: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+struct StoredConversation {
+    row: ConversationRow,
+    metadata: Map<String, Value>,
+    participants: Vec<ParticipantRow>,
+}
+
+#[derive(Default)]
+struct Applied {
+    changed: usize,
+    /// The stream starts over, because messages of a removed conversation are now in another one.
+    rewound: bool,
+}
+
+/// Makes the stored conversations the ones in Messages.
+fn sync_conversations(
+    store: &mut SqliteConnection,
+    stream: &Stream,
+    chat_db: &rusqlite::Connection,
+    names: &Names,
+) -> Result<Applied, StoreError> {
+    let records = imessage::conversations(chat_db, names)?;
+    // Compared before taking the write lock, which the indexer may hold.
+    let stored = stored_conversations(store, stream.account_id)?;
+    let is_stored = |record: &SourceConversationRecord| {
+        stored.get(&record.external_id).map(|(_, stored)| stored)
+            == Some(&wanted_conversation(record))
+    };
+    if stored.len() == records.len() && records.iter().all(is_stored) {
+        return Ok(Applied::default());
+    }
+    store.immediate_transaction(|tx| apply_conversations(tx, stream, chat_db, &records))
+}
+
+fn apply_conversations(
+    tx: &mut SqliteConnection,
+    stream: &Stream,
+    chat_db: &rusqlite::Connection,
+    records: &[SourceConversationRecord],
+) -> Result<Applied, StoreError> {
+    let mut stored = stored_conversations(tx, stream.account_id)?;
+    let mut changed = 0;
+    for record in records {
+        let wanted = wanted_conversation(record);
+        let current = stored.remove(&record.external_id);
+        if current.as_ref().map(|(_, current)| current) == Some(&wanted) {
+            continue;
+        }
+        changed += 1;
+        let StoredConversation {
+            row,
+            metadata,
+            participants,
+        } = &wanted;
+        let metadata = serde_json::to_string(metadata)?;
+        let id: i64 = diesel::insert_into(conversation::table)
+            .values((
+                row,
+                conversation::external_account_id.eq(stream.account_id),
+                conversation::metadata.eq(&metadata),
+            ))
+            .on_conflict((
+                conversation::channel,
+                conversation::external_conversation_id,
+            ))
+            .do_update()
+            .set((row, conversation::metadata.eq(&metadata)))
+            .returning(conversation::id)
+            .get_result(tx)?;
+        if current.is_some_and(|(_, current)| current.participants == *participants) {
+            continue;
+        }
+        diesel::delete(
+            conversation_participant::table
+                .filter(conversation_participant::conversation_id.eq(id)),
+        )
+        .execute(tx)?;
+        for participant in participants {
+            diesel::insert_into(conversation_participant::table)
+                .values((
+                    conversation_participant::conversation_id.eq(id),
+                    participant,
+                ))
+                .execute(tx)?;
+        }
+    }
+    let mut rewound = false;
+    for (id, _) in stored.values() {
+        if !rewound {
+            let messages: Vec<String> = conversation_message::table
+                .filter(conversation_message::conversation_id.eq(id))
+                .select(conversation_message::external_message_id)
+                .load(tx)?;
+            rewound = imessage::has_any(chat_db, &messages)?;
+        }
+        // Takes its participants, messages and chunks with it.
+        diesel::delete(conversation::table.find(id)).execute(tx)?;
+    }
+    if rewound {
+        save_cursor(tx, stream.id, Cursor::default())?;
+    }
+    Ok(Applied {
+        changed: changed + stored.len(),
+        rewound,
+    })
+}
+
+fn stored_conversations(
+    tx: &mut SqliteConnection,
+    account_id: i64,
+) -> Result<HashMap<String, (i64, StoredConversation)>, StoreError> {
+    let mut participants: HashMap<i64, Vec<ParticipantRow>> = HashMap::new();
+    let people: Vec<(i64, ParticipantRow)> = conversation_participant::table
+        .inner_join(conversation::table)
+        .filter(conversation::external_account_id.eq(account_id))
+        .order((
+            conversation_participant::conversation_id,
+            conversation_participant::position,
+        ))
+        .select((
+            conversation_participant::conversation_id,
+            ParticipantRow::as_select(),
+        ))
+        .load(tx)?;
+    for (id, person) in people {
+        participants.entry(id).or_default().push(person);
+    }
+
+    let rows: Vec<(i64, String, ConversationRow)> = conversation::table
+        .filter(conversation::external_account_id.eq(account_id))
+        .select((
+            conversation::id,
+            conversation::metadata,
+            ConversationRow::as_select(),
+        ))
+        .load(tx)?;
+    rows.into_iter()
+        .map(|(id, metadata, row)| {
+            let stored = StoredConversation {
+                metadata: serde_json::from_str(&metadata)?,
+                participants: participants.remove(&id).unwrap_or_default(),
+                row,
+            };
+            Ok((stored.row.external_conversation_id.clone(), (id, stored)))
+        })
+        .collect()
+}
+
+fn wanted_conversation(record: &SourceConversationRecord) -> StoredConversation {
+    let participants: Vec<ParticipantRow> = (0..)
+        .zip(&record.participants)
+        .map(|(position, participant)| ParticipantRow {
+            position,
+            kind: participant.kind().as_str().to_owned(),
+            value: participant.value().to_owned(),
+            value_norm: participant.value_norm(),
+            name: participant.name.clone(),
+        })
+        .collect();
+
+    let mut searchable: Vec<&str> = record.title.as_deref().into_iter().collect();
+    for person in &participants {
+        let (value, name) = (Some(person.value.as_str()), person.name.as_deref());
+        // The order older versions stored: another one would rewrite every chat after an update.
+        let order = if record.is_group {
+            [value, name]
+        } else {
+            [name, value]
+        };
+        searchable.extend(order.into_iter().flatten());
+    }
+
+    let mut metadata = record.metadata.clone();
+    if let Some(title) = &record.title {
+        metadata.insert(NAME.into(), title.clone().into());
+    }
+    StoredConversation {
+        row: ConversationRow {
+            channel: record.channel.clone(),
+            external_conversation_id: record.external_id.clone(),
+            is_group: record.is_group,
+            message_count: record.message_count,
+            participant_count: i64::try_from(participants.len()).unwrap_or(i64::MAX),
+            last_activity_at: record.last_activity_at,
+            search_text: searchable.join("\n").to_lowercase(),
+        },
+        metadata,
+        participants,
+    }
 }

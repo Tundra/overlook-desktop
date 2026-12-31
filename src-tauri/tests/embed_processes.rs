@@ -19,7 +19,7 @@ use overlook_lib::embed::{DIMENSIONS, MODEL_ID};
 use overlook_lib::link::methods::QueryEmbedder;
 use overlook_lib::store::chunk::{self, IndexProgress};
 use overlook_lib::store::Store;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 const APP: &str = env!("CARGO_BIN_EXE_overlook");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -60,21 +60,25 @@ fn install_model(data: &DataDir) {
 
 fn seeded_store(data: &DataDir, chunks: usize) -> Store {
     let store = Store::open(data.store()).expect("store");
-    store
-        .write(|conn| {
-            let tx = conn.transaction()?;
-            for (at, content) in (0_i64..).zip(transcript_chunks(chunks)) {
-                tx.execute(
-                    "INSERT INTO chunk (chat_guid, first_message_id, last_message_id,
-                                        span_start_at, span_end_at, content)
-                     VALUES ('chat', ?1, ?1, ?1, ?1, ?2)",
-                    params![at, content],
-                )?;
-            }
-            tx.commit()?;
-            Ok(())
-        })
-        .expect("seed");
+    let mut conn = Connection::open(store.path()).expect("open");
+    let tx = conn.transaction().expect("transaction");
+    tx.execute(
+        "INSERT INTO conversation
+            (id, channel, external_account_id, external_conversation_id, last_activity_at)
+         VALUES (1, 'imessage', 1, 'chat', 0)",
+        [],
+    )
+    .expect("conversation");
+    for (at, content) in (0_i64..).zip(transcript_chunks(chunks)) {
+        tx.execute(
+            "INSERT INTO embedding_chunk (source_id, chunk_key, first_message_id, last_message_id,
+                                          span_start_at, span_end_at, content)
+             VALUES (1, '', ?1, ?1, ?1, ?1, ?2)",
+            params![at, content],
+        )
+        .expect("chunk");
+    }
+    tx.commit().expect("commit");
     store
 }
 

@@ -6,7 +6,7 @@ pub mod api;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use rusqlite::Connection;
+use diesel::sqlite::SqliteConnection;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -132,7 +132,7 @@ fn display_name(chat: &Chat) -> String {
 }
 
 pub fn list(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     rules: &Rules,
     query: &PeopleQuery<'_>,
 ) -> Result<PeoplePage, StoreError> {
@@ -157,7 +157,7 @@ pub fn list(
     })
 }
 
-pub fn hidden(conn: &Connection, rules: &Rules) -> Result<Vec<HiddenChat>, StoreError> {
+pub fn hidden(conn: &mut SqliteConnection, rules: &Rules) -> Result<Vec<HiddenChat>, StoreError> {
     let chats = query::all_chats(conn)?;
     let facts: Vec<ChatFacts> = chats.iter().map(ChatFacts::from).collect();
     let verdicts = rules.judge(&facts);
@@ -189,7 +189,7 @@ fn person_name(chat: &Chat, handle_norm: &str) -> String {
         .unwrap_or_else(|| handle::display(handle_norm))
 }
 
-pub fn find_chat(conn: &Connection, chat_guid: &str) -> Result<Option<Chat>, StoreError> {
+pub fn find_chat(conn: &mut SqliteConnection, chat_guid: &str) -> Result<Option<Chat>, StoreError> {
     let only = [chat_guid.to_string()];
     let page = query::directory_list(
         conn,

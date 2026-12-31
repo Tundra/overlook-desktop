@@ -12,11 +12,13 @@ use overlook_lib::data_dir::DataDir;
 use overlook_lib::local_data::{remove_files, status, LocalDataStatus, Removal};
 use overlook_lib::state::StateStore;
 use overlook_lib::store::backup::{self, BackupError};
-use overlook_lib::store::{chunk, feed, Store, StoreError};
+use overlook_lib::store::{chunk, feed, query, Store, StoreError};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
 mod common;
+mod legacy;
+mod raw;
 
 const ADA: &str = "iMessage;-;+15551234567";
 const FEED: &str = "imessage.stats";
@@ -25,11 +27,13 @@ fn add_messages(chat_db: &Connection, prefix: &str, count: i64) {
     for i in 1..=count {
         chat_db
             .execute(
-                "INSERT INTO message (guid, text, date, handle_id) VALUES (?1, ?2, ?3, 1)",
+                "INSERT INTO message (guid, text, date, handle_id, is_from_me)
+                 VALUES (?1, ?2, ?3, 1, ?4)",
                 rusqlite::params![
                     format!("{prefix}{i}"),
                     format!("dinner {prefix}{i}"),
-                    700_000_000 + i * 60
+                    700_000_000 + i * 60,
+                    i % 2 == 0
                 ],
             )
             .expect("message");
@@ -82,7 +86,7 @@ impl Mac {
     }
 
     fn messages(&self) -> i64 {
-        count(&self.store, "message")
+        self.store.read(query::message_count).expect("messages")
     }
 
     fn back_up(&self) -> PathBuf {
@@ -92,35 +96,28 @@ impl Mac {
     }
 
     fn embed_all(&self) {
-        self.store
-            .write(|conn| {
-                conn.execute(
-                    "UPDATE chunk SET embedding = zeroblob(1024), model = 'm'",
-                    [],
-                )?;
-                Ok(())
-            })
+        raw::open(&self.store)
+            .execute(
+                "UPDATE embedding_chunk SET embedding = zeroblob(1024), model = 'm'",
+                [],
+            )
             .expect("embed");
     }
 }
 
 fn count(store: &Store, table: &str) -> i64 {
-    store
-        .read(
-            |conn| Ok(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?),
-        )
+    raw::open(store)
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
         .expect("count")
 }
 
 fn matches(store: &Store, table: &str, column: &str, word: &str) -> i64 {
-    store
-        .read(|conn| {
-            Ok(conn.query_row(
-                &format!("SELECT count(*) FROM {table} WHERE {column} MATCH ?1"),
-                [word],
-                |r| r.get(0),
-            )?)
-        })
+    raw::open(store)
+        .query_row(
+            &format!("SELECT count(*) FROM {table} WHERE {column} MATCH ?1"),
+            [word],
+            |r| r.get(0),
+        )
         .expect("search")
 }
 
@@ -128,7 +125,7 @@ fn matches(store: &Store, table: &str, column: &str, word: &str) -> i64 {
 fn a_backup_brings_back_messages_search_and_vectors() {
     let mac = mac("a", 40);
     mac.embed_all();
-    let before = (mac.messages(), count(&mac.store, "chunk"));
+    let before = (mac.messages(), count(&mac.store, "embedding_chunk"));
     let head = |store: &Store| store.read(|conn| feed::head(conn, FEED)).expect("head");
     let epoch = head(&mac.store).epoch;
     let saved = mac.back_up();
@@ -138,9 +135,15 @@ fn a_backup_brings_back_messages_search_and_vectors() {
     assert_eq!(mac.messages(), 0);
 
     backup::restore(&mac.store, &saved, &mac.chat_db).expect("restore");
-    assert_eq!((mac.messages(), count(&mac.store, "chunk")), before);
-    assert_eq!(matches(&mac.store, "message_trigram", "body", "dinner"), 40);
-    assert!(matches(&mac.store, "chunk_words", "content", "dinner") > 0);
+    assert_eq!(
+        (mac.messages(), count(&mac.store, "embedding_chunk")),
+        before
+    );
+    assert_eq!(
+        matches(&mac.store, "conversation_message_trigram", "body", "dinner"),
+        40
+    );
+    assert!(matches(&mac.store, "embedding_chunk_words", "content", "dinner") > 0);
     let progress = mac.store.read(chunk::progress).expect("progress");
     assert_eq!(progress.embedded, before.1);
     assert_ne!(head(&mac.store).epoch, epoch, "the server must start over");
@@ -162,11 +165,116 @@ fn a_restored_store_catches_up_and_keeps_messages_deleted_since() {
         .ingest(&mac.chat_db, &Names::new())
         .expect("ingest");
     assert_eq!(mac.messages(), 45);
-    assert_eq!(matches(&mac.store, "message_trigram", "body", "later5"), 1);
     assert_eq!(
-        matches(&mac.store, "message_trigram", "body", "\"dinner a3\""),
+        matches(&mac.store, "conversation_message_trigram", "body", "later5"),
+        1
+    );
+    assert_eq!(
+        matches(
+            &mac.store,
+            "conversation_message_trigram",
+            "body",
+            "\"dinner a3\""
+        ),
         11
     );
+}
+
+/// Gives message `n` the row number `top - n`.
+fn renumber(chat_db: &Connection, top: i64) {
+    chat_db
+        .execute_batch(&format!(
+            "UPDATE message SET ROWID = -ROWID;
+             UPDATE message SET ROWID = {top} + ROWID;
+             UPDATE chat_message_join SET message_id = {top} - message_id;
+             UPDATE sqlite_sequence SET seq = {top} WHERE name = 'message';"
+        ))
+        .expect("renumber");
+}
+
+/// The same messages under other row numbers, as on another Mac of the same person.
+#[test]
+fn a_backup_works_on_a_mac_that_numbers_the_messages_differently() {
+    for (old_top, new_top) in [(41, 1000), (1000, 41)] {
+        let old = mac("old", 0);
+        add_messages(&old.chat_db, "a", 40);
+        renumber(&old.chat_db, old_top);
+        old.store
+            .ingest(&old.chat_db, &Names::new())
+            .expect("ingest");
+        old.embed_all();
+        let new = mac("new", 0);
+        add_messages(&new.chat_db, "a", 40);
+        renumber(&new.chat_db, new_top);
+        add_messages(&new.chat_db, "later", 5);
+
+        backup::restore(&new.store, &old.back_up(), &new.chat_db).expect("restore");
+        let outcome = new
+            .store
+            .ingest(&new.chat_db, &Names::new())
+            .expect("ingest");
+        assert_eq!((outcome.messages_added, outcome.rebuilt), (5, false));
+        assert_eq!(new.messages(), 45);
+    }
+}
+
+/// Two people who write to each other have the same guids for those messages.
+#[test]
+fn a_backup_from_the_other_side_of_a_chat_is_refused() {
+    let mine = mac("a", 40);
+    let theirs = mac("a", 40);
+    theirs
+        .chat_db
+        .execute_batch("UPDATE message SET is_from_me = NOT is_from_me;")
+        .expect("other side");
+    let refused = backup::restore(&theirs.store, &mine.back_up(), &theirs.chat_db);
+    assert!(matches!(refused, Err(BackupError::OtherHistory)));
+}
+
+/// Almost every message is from someone else, so most look the same on both Macs.
+#[test]
+fn a_backup_from_someone_else_in_a_busy_group_is_refused() {
+    let member = |sends: i64| {
+        let mac = mac("a", 0);
+        add_messages(&mac.chat_db, "a", 200);
+        mac.chat_db
+            .execute("UPDATE message SET is_from_me = (ROWID % 50 = ?1)", [sends])
+            .expect("sender");
+        mac.store
+            .ingest(&mac.chat_db, &Names::new())
+            .expect("ingest");
+        mac
+    };
+    let (mine, theirs) = (member(1), member(2));
+    let saved = mine.back_up();
+    let refused = backup::restore(&theirs.store, &saved, &theirs.chat_db);
+    assert!(matches!(refused, Err(BackupError::OtherHistory)));
+    backup::restore(&mine.store, &saved, &mine.chat_db).expect("the owner's own");
+}
+
+#[test]
+fn a_backup_without_a_sent_message_is_refused() {
+    let mac = mac("a", 0);
+    add_messages(&mac.chat_db, "a", 40);
+    mac.chat_db
+        .execute_batch("UPDATE message SET is_from_me = 0;")
+        .expect("received");
+    mac.store
+        .ingest(&mac.chat_db, &Names::new())
+        .expect("ingest");
+    let refused = backup::restore(&mac.store, &mac.back_up(), &mac.chat_db);
+    assert!(matches!(refused, Err(BackupError::OtherHistory)));
+}
+
+#[test]
+fn a_backup_newer_than_messages_is_restored() {
+    let mac = mac("a", 40);
+    let newer = self::mac("a", 60);
+    backup::restore(&mac.store, &newer.back_up(), &mac.chat_db).expect("restore");
+    mac.store
+        .ingest(&mac.chat_db, &Names::new())
+        .expect("ingest");
+    assert_eq!(mac.messages(), 60);
 }
 
 #[test]
@@ -194,7 +302,9 @@ fn a_backup_holds_what_is_still_in_the_write_ahead_log() {
     let saved = mac.back_up();
     let copy = Connection::open(saved).expect("open");
     let messages: i64 = copy
-        .query_row("SELECT count(*) FROM message", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM conversation_message", [], |r| {
+            r.get(0)
+        })
         .expect("count");
     assert_eq!(messages, 3);
 }
@@ -203,7 +313,6 @@ fn a_backup_holds_what_is_still_in_the_write_ahead_log() {
 fn a_refused_backup_leaves_the_store_alone() {
     let mac = mac("a", 40);
     let other = self::mac("b", 40);
-    let longer = self::mac("a", 60);
     let empty = self::mac("a", 0);
     let garbage = mac.file("garbage");
     fs::write(&garbage, vec![7_u8; 8192]).expect("garbage");
@@ -215,7 +324,7 @@ fn a_refused_backup_leaves_the_store_alone() {
     Connection::open(&newer)
         .expect("open")
         .execute(
-            "UPDATE meta SET value = 999 WHERE key = 'schema_version'",
+            "INSERT INTO __diesel_schema_migrations (version) VALUES ('99990101000000')",
             [],
         )
         .expect("version");
@@ -226,10 +335,6 @@ fn a_refused_backup_leaves_the_store_alone() {
     assert!(matches!(refuse(&newer), BackupError::TooNew));
     assert!(matches!(
         refuse(&other.back_up()),
-        BackupError::OtherHistory
-    ));
-    assert!(matches!(
-        refuse(&longer.back_up()),
         BackupError::OtherHistory
     ));
     assert!(matches!(refuse(&empty.back_up()), BackupError::Empty));
@@ -245,6 +350,17 @@ fn a_refused_backup_leaves_the_store_alone() {
 }
 
 #[test]
+fn a_backup_from_an_app_without_migrations_is_upgraded() {
+    let mac = mac("a", 40);
+    let older = mac.file("older");
+    legacy::write_version_3(&mac.store, &older);
+    mac.store.delete().expect("delete");
+
+    backup::restore(&mac.store, &older, &mac.chat_db).expect("restore");
+    assert_eq!(mac.messages(), 40);
+}
+
+#[test]
 fn deleting_waits_for_a_reader_and_nothing_old_comes_back() {
     let mac = mac("a", 40);
     let (reading, started) = mpsc::channel();
@@ -254,7 +370,7 @@ fn deleting_waits_for_a_reader_and_nothing_old_comes_back() {
         store.read(|conn| {
             reading.send(()).expect("started");
             finished.recv().expect("finish");
-            Ok(conn.query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0))?)
+            query::message_count(conn)
         })
     });
     started.recv().expect("reading");

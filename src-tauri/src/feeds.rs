@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
+use diesel::sqlite::SqliteConnection;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
@@ -28,7 +28,7 @@ pub fn is_known(feed: &str) -> bool {
 /// Chats with someone added in them, hidden ones included, keyed by chat guid. Metadata only: no
 /// message text, no preview, and without a cloud copy no group member who is not added.
 pub fn imessage_stats(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     rules: &Rules,
 ) -> Result<Vec<(String, Value)>, StoreError> {
     let verdicts = rules.judge_store(conn)?;

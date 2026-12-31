@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use diesel::sqlite::SqliteConnection;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -258,15 +259,18 @@ impl StoreHandler {
 
     fn read_visible<T: Serialize>(
         &self,
-        query: impl FnOnce(&rusqlite::Connection, &Visible) -> Result<T, StoreError>,
+        query: impl FnOnce(&mut SqliteConnection, &Visible) -> Result<T, StoreError>,
     ) -> Result<Value, ReplyError> {
         let rules = (self.rules)();
-        self.read(|conn| query(conn, &rules.visible(conn)?))
+        self.read(|conn| {
+            let visible = rules.visible(conn)?;
+            query(conn, &visible)
+        })
     }
 
     fn read<T: Serialize>(
         &self,
-        query: impl FnOnce(&rusqlite::Connection) -> Result<T, StoreError>,
+        query: impl FnOnce(&mut SqliteConnection) -> Result<T, StoreError>,
     ) -> Result<Value, ReplyError> {
         self.store
             .read(query)

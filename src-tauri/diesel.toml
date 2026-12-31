@@ -1,0 +1,9 @@
+# After adding a migration: `diesel migration run --database-url target/schema.db`
+[print_schema]
+file = "src/store/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+# The hidden tables of the text indexes.
+filter = { except_tables = ["^conversation_message_trigram", "^embedding_chunk_words"] }
+
+[migrations_directory]
+dir = "migrations"

@@ -1,15 +1,28 @@
 //! Read-only queries behind the device link methods. The result types are the
 //! link's wire shapes; callers validate and cap params.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sqlite::{Sqlite, SqliteConnection};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::chunk::{self, IndexProgress};
+use super::ingest::NAME;
+use super::schema::{
+    contact_name, conversation, conversation_message, conversation_participant, embedding_chunk,
+};
+use super::sql::{instr, is_in};
 use super::StoreError;
+use crate::addressbook::Names;
 use crate::chatdb::handle;
 use crate::chatdb::time::iso_from_unix_ms;
+use crate::sources::imessage::{
+    ATTACHMENTS, CHANNEL, CHAT_IDENTIFIER, GROUP_ID, ORIGINAL_GROUP_ID,
+};
+use crate::sources::SenderType;
 
 const PREVIEW_CHARS: usize = 200;
 const CANDIDATE_CHARS: usize = 2000;
@@ -184,88 +197,125 @@ enum Detail {
     MetadataOnly,
 }
 
-pub fn counts(conn: &Connection) -> Result<Counts, StoreError> {
+pub fn counts(conn: &mut SqliteConnection) -> Result<Counts, StoreError> {
     let IndexProgress { chunks, embedded } = chunk::progress(conn)?;
+    let conversations = conversation::table.filter(conversation::channel.eq(CHANNEL));
     Ok(Counts {
-        chats: conn.query_row("SELECT COUNT(*) FROM chat", [], |r| r.get(0))?,
-        messages: conn.query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0))?,
+        chats: conversations.count().get_result(conn)?,
+        messages: conversation_message::table
+            .filter(
+                conversation_message::conversation_id
+                    .eq_any(conversations.select(conversation::id)),
+            )
+            .count()
+            .get_result(conn)?,
         chunks,
         embedded,
     })
 }
 
-const CHAT_COLUMNS: &str = "c.guid, c.handle, c.is_group, c.display_name, c.group_id, \
-     c.original_group_id, c.contact_name, c.participants, c.message_count, c.last_message_at";
-const NEWEST_FIRST: &str = "ORDER BY c.last_message_at DESC, c.id DESC";
+/// From every source.
+pub fn message_count(conn: &mut SqliteConnection) -> Result<i64, StoreError> {
+    Ok(conversation_message::table.count().get_result(conn)?)
+}
 
-const DIRECTORY_FILTER: &str = "(?1 IS NULL OR instr(c.search_text, ?1) > 0)
-    AND (?2 IS NULL OR c.guid IN (SELECT value FROM json_each(?2)))
-    AND (?3 IS NULL OR c.is_group = ?3)";
+type Chats<'a> = conversation::BoxedQuery<'a, Sqlite>;
+
+/// The link and the feeds speak of iMessage chats only.
+fn imessage_chats<'a>() -> Chats<'a> {
+    conversation::table
+        .filter(conversation::channel.eq(CHANNEL))
+        .into_boxed()
+}
+
+fn with_guids<'a>(guids: &[impl Serialize]) -> Result<Chats<'a>, StoreError> {
+    Ok(imessage_chats().filter(is_in("conversation.external_conversation_id", guids)?))
+}
+
+fn newest_first(chats: Chats<'_>) -> Chats<'_> {
+    chats.order((
+        conversation::last_activity_at.desc(),
+        conversation::id.desc(),
+    ))
+}
 
 pub fn directory_list(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     query: &DirectoryQuery<'_>,
 ) -> Result<DirectoryPage, StoreError> {
     let needle = query.query.filter(|q| !q.is_empty()).map(str::to_lowercase);
-    let guids = query.chat_guids.map(serde_json::to_string).transpose()?;
+    let matching = || -> Result<Chats<'_>, StoreError> {
+        let mut chats = match query.chat_guids {
+            Some(guids) => with_guids(guids)?,
+            None => imessage_chats(),
+        };
+        if let Some(needle) = &needle {
+            chats = chats.filter(instr(conversation::search_text, needle).gt(0));
+        }
+        if let Some(is_group) = query.is_group {
+            chats = chats.filter(conversation::is_group.eq(is_group));
+        }
+        Ok(chats)
+    };
 
-    let total = conn.query_row(
-        &format!("SELECT COUNT(*) FROM chat c WHERE {DIRECTORY_FILTER}"),
-        params![needle, guids, query.is_group],
-        |r| r.get(0),
-    )?;
-    let mut chats = select_chats(
-        conn,
-        &format!(
-            "SELECT {CHAT_COLUMNS} FROM chat c WHERE {DIRECTORY_FILTER}
-             {NEWEST_FIRST} LIMIT ?4 OFFSET ?5"
-        ),
-        params![needle, guids, query.is_group, query.limit, query.offset],
-    )?;
+    let total = matching()?.count().get_result(conn)?;
+    let page = newest_first(matching()?)
+        .limit(query.limit.into())
+        .offset(query.offset.into());
+    let mut chats = load_chats(conn, page)?;
     attach_newest_message(conn, &mut chats, Detail::WithPreview)?;
     Ok(DirectoryPage { chats, total })
 }
 
 /// Every chat, without its newest message.
-pub fn all_chats(conn: &Connection) -> Result<Vec<Chat>, StoreError> {
-    select_chats(conn, &format!("SELECT {CHAT_COLUMNS} FROM chat c"), &[])
+pub fn all_chats(conn: &mut SqliteConnection) -> Result<Vec<Chat>, StoreError> {
+    load_chats(conn, imessage_chats().order(conversation::id))
 }
 
 /// The stored chats among `chat_guids`, without their newest message. Unknown guids are skipped.
-pub fn chats_by_guid(conn: &Connection, chat_guids: &[String]) -> Result<Vec<Chat>, StoreError> {
-    select_chats(
-        conn,
-        &format!(
-            "SELECT {CHAT_COLUMNS} FROM chat c WHERE c.guid IN (SELECT value FROM json_each(?1))"
-        ),
-        params![serde_json::to_string(chat_guids)?],
-    )
+pub fn chats_by_guid(
+    conn: &mut SqliteConnection,
+    chat_guids: &[String],
+) -> Result<Vec<Chat>, StoreError> {
+    load_chats(conn, with_guids(chat_guids)?.order(conversation::id))
 }
 
 /// Chronological. With `after` the oldest matches, otherwise the newest.
 pub fn messages_range(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     chat_guids: &[String],
     range: TimeRange,
     limit: u32,
 ) -> Result<Vec<Message>, StoreError> {
     let oldest_first = range.after.is_some();
-    let order = if oldest_first { "ASC" } else { "DESC" };
     let (after, before) = range.bounds();
+    let ids: Vec<i64> = with_guids(chat_guids)?
+        .select(conversation::id)
+        .load(conn)?;
 
     // One indexed, already-ordered read per chat; a single IN query would sort each chat's whole history.
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {MESSAGE_COLUMNS} FROM message m
-          WHERE m.chat_guid = ?1 AND m.delivered_at >= ?2 AND m.delivered_at <= ?3
-          ORDER BY m.delivered_at {order}, m.id {order} LIMIT ?4"
-    ))?;
-    let mut rows = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for guid in chat_guids.iter().filter(|guid| seen.insert(guid.as_str())) {
-        let page = stmt.query_map(params![guid, after, before, limit], stored_message)?;
-        for row in page {
-            rows.push(row?);
-        }
+    let mut rows: Vec<StoredMessage> = Vec::new();
+    for id in ids {
+        let messages = conversation_message::table
+            .inner_join(conversation::table)
+            .filter(conversation_message::conversation_id.eq(id))
+            .filter(conversation_message::delivered_at.ge(after))
+            .filter(conversation_message::delivered_at.le(before))
+            .select(StoredMessage::as_select())
+            .limit(limit.into());
+        let page = if oldest_first {
+            messages
+                .order((conversation_message::delivered_at, conversation_message::id))
+                .load(conn)?
+        } else {
+            messages
+                .order((
+                    conversation_message::delivered_at.desc(),
+                    conversation_message::id.desc(),
+                ))
+                .load(conn)?
+        };
+        rows.extend(page);
     }
 
     rows.sort_unstable_by_key(|row| (row.delivered_at, row.id));
@@ -279,102 +329,96 @@ pub fn messages_range(
     to_messages(conn, rows)
 }
 
+/// Binds the chat filter as `?2`. The `+` keeps SQLite from starting at the chats and sorting.
+fn in_chats(conversation_id: &str) -> String {
+    format!(
+        "+{conversation_id} IN (
+            SELECT id FROM conversation
+             WHERE channel = '{CHANNEL}'
+               AND (?2 IS NULL OR external_conversation_id IN (SELECT value FROM json_each(?2))))"
+    )
+}
+
 /// Case-insensitive substring over message bodies, newest first.
-pub fn grep(conn: &Connection, query: &GrepQuery<'_>) -> Result<GrepResult, StoreError> {
-    const FILTER: &str = "(?2 IS NULL OR m.chat_guid IN (SELECT value FROM json_each(?2)))
-        AND m.delivered_at >= ?3 AND m.delivered_at <= ?4
-        ORDER BY m.delivered_at DESC, m.id DESC LIMIT ?5";
+pub fn grep(conn: &mut SqliteConnection, query: &GrepQuery<'_>) -> Result<GrepResult, StoreError> {
     let guids = query.chat_guids.map(serde_json::to_string).transpose()?;
     let (after, before) = query.range.bounds();
 
-    let (sql, pattern) = if query.query.chars().count() >= TRIGRAM_MIN_CHARS {
+    let (source, pattern) = if query.query.chars().count() >= TRIGRAM_MIN_CHARS {
         (
             // CROSS JOIN pins the index as the outer loop.
-            format!(
-                "SELECT {MESSAGE_COLUMNS} FROM message_trigram f
-                  CROSS JOIN message m ON m.id = f.rowid
-                  WHERE f.body MATCH ?1 AND {FILTER}"
-            ),
+            "conversation_message_trigram f
+               CROSS JOIN conversation_message ON conversation_message.id = f.rowid
+               JOIN conversation ON conversation.id = conversation_message.conversation_id
+              WHERE f.body MATCH ?1",
             fts_phrase(query.query),
         )
     } else {
         (
-            format!(
-                "SELECT {MESSAGE_COLUMNS} FROM message m
-                  WHERE m.body LIKE ?1 ESCAPE '\\' AND {FILTER}"
-            ),
+            "conversation_message
+               CROSS JOIN conversation ON conversation.id = conversation_message.conversation_id
+              WHERE conversation_message.body LIKE ?1 ESCAPE '\\'",
             like_contains(query.query),
         )
     };
+    let rows: Vec<StoredMessage> = diesel::sql_query(format!(
+        "SELECT conversation_message.id, external_conversation_id, external_message_id,
+                sender_type, sender_external_id, conversation_message.body,
+                conversation_message.metadata, delivered_at
+           FROM {source}
+            AND {}
+            AND delivered_at >= ?3 AND delivered_at <= ?4
+          ORDER BY delivered_at DESC, conversation_message.id DESC LIMIT ?5",
+        in_chats("conversation_message.conversation_id")
+    ))
+    .bind::<Text, _>(pattern)
+    .bind::<Nullable<Text>, _>(guids)
+    .bind::<BigInt, _>(after)
+    .bind::<BigInt, _>(before)
+    .bind::<BigInt, _>(i64::from(query.limit))
+    .load(conn)?;
 
-    let rows = conn
-        .prepare(&sql)?
-        .query_map(
-            params![pattern, guids, after, before, query.limit],
-            stored_message,
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut matched_guids: Vec<&str> = rows.iter().map(|row| row.chat_guid.as_str()).collect();
-    matched_guids.sort_unstable();
-    matched_guids.dedup();
-    let mut chats = select_chats(
+    let chats = matched_chats(
         conn,
-        &format!(
-            "SELECT {CHAT_COLUMNS} FROM chat c
-              WHERE c.guid IN (SELECT value FROM json_each(?1)) {NEWEST_FIRST}"
-        ),
-        params![serde_json::to_string(&matched_guids)?],
+        rows.iter().map(|row| row.external_conversation_id.as_str()),
     )?;
-    attach_newest_message(conn, &mut chats, Detail::MetadataOnly)?;
-
     Ok(GrepResult {
         matches: to_messages(conn, rows)?,
         chats,
     })
 }
 
+/// The chats of some search results, newest first, without any message text.
+fn matched_chats<'a>(
+    conn: &mut SqliteConnection,
+    guids: impl Iterator<Item = &'a str>,
+) -> Result<Vec<Chat>, StoreError> {
+    let mut guids: Vec<&str> = guids.collect();
+    guids.sort_unstable();
+    guids.dedup();
+    let mut chats = load_chats(conn, newest_first(with_guids(&guids)?))?;
+    attach_newest_message(conn, &mut chats, Detail::MetadataOnly)?;
+    Ok(chats)
+}
+
+#[derive(QueryableByName)]
+struct RankedChunk {
+    #[diesel(sql_type = BigInt)]
+    id: i64,
+}
+
 /// Primitive retrieval for hybrid search: the BM25 leg, and the vector leg when a query vector
 /// is given. Each leg returns its own top `limit`.
-pub fn retrieve(conn: &Connection, query: &RetrieveQuery<'_>) -> Result<Retrieved, StoreError> {
-    const FILTER: &str = "(?2 IS NULL OR c.chat_guid IN (SELECT value FROM json_each(?2)))
-        AND c.span_end_at >= ?3 AND c.span_end_at <= ?4";
-    let guids = query.chat_guids.map(serde_json::to_string).transpose()?;
-    let (after, before) = query.range.bounds();
-
-    let keyword_ids: Vec<i64> = match fts_words(query.query) {
-        Some(expression) => conn
-            .prepare(&format!(
-                "SELECT c.id FROM chunk_words f CROSS JOIN chunk c ON c.id = f.rowid
-                  WHERE f.content MATCH ?1 AND {FILTER}
-                  ORDER BY f.rank LIMIT ?5"
-            ))?
-            .query_map(
-                params![expression, guids, after, before, query.limit],
-                |r| r.get(0),
-            )?
-            .collect::<Result<_, _>>()?,
+pub fn retrieve(
+    conn: &mut SqliteConnection,
+    query: &RetrieveQuery<'_>,
+) -> Result<Retrieved, StoreError> {
+    let keyword_ids = match fts_words(query.query) {
+        Some(expression) => keyword_leg(conn, query, expression)?,
         None => Vec::new(),
     };
-
-    let vector_ids: Vec<i64> = match query.vector {
-        Some(vector) => {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT c.id, c.embedding FROM chunk c
-                  WHERE c.embedding IS NOT NULL AND c.model = ?1 AND {FILTER}"
-            ))?;
-            let mut rows = stmt.query(params![vector.model, guids, after, before])?;
-            let mut scored: Vec<(f32, i64)> = Vec::new();
-            while let Some(row) = rows.next()? {
-                let embedding = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
-                if let Some(score) = chunk::dot(vector.values, embedding) {
-                    scored.push((score, row.get(0)?));
-                }
-            }
-            scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
-            scored.truncate(query.limit as usize);
-            scored.into_iter().map(|(_, id)| id).collect()
-        }
+    let vector_ids = match query.vector {
+        Some(vector) => vector_leg(conn, query, vector)?,
         None => Vec::new(),
     };
 
@@ -389,20 +433,18 @@ pub fn retrieve(conn: &Connection, query: &RetrieveQuery<'_>) -> Result<Retrieve
         }
     }
 
-    let mut load = conn.prepare(
-        "SELECT chat_guid, span_start_at, span_end_at, content FROM chunk WHERE id = ?1",
-    )?;
     let mut candidates = Vec::with_capacity(ranks.len());
     for (id, keyword_rank, vector_rank) in ranks {
-        let row = load
-            .query_row([id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
+        let row: Option<(String, i64, i64, String)> = embedding_chunk::table
+            .inner_join(conversation::table)
+            .filter(embedding_chunk::id.eq(id))
+            .select((
+                conversation::external_conversation_id,
+                embedding_chunk::span_start_at,
+                embedding_chunk::span_end_at,
+                embedding_chunk::content,
+            ))
+            .first(conn)
             .optional()?;
         let Some((chat_guid, span_start_at, span_end_at, content)) = row else {
             continue;
@@ -418,20 +460,64 @@ pub fn retrieve(conn: &Connection, query: &RetrieveQuery<'_>) -> Result<Retrieve
         });
     }
 
-    let mut matched_guids: Vec<&str> = candidates.iter().map(|c| c.chat_guid.as_str()).collect();
-    matched_guids.sort_unstable();
-    matched_guids.dedup();
-    let mut chats = select_chats(
-        conn,
-        &format!(
-            "SELECT {CHAT_COLUMNS} FROM chat c
-              WHERE c.guid IN (SELECT value FROM json_each(?1)) {NEWEST_FIRST}"
-        ),
-        params![serde_json::to_string(&matched_guids)?],
-    )?;
-    attach_newest_message(conn, &mut chats, Detail::MetadataOnly)?;
-
+    let chats = matched_chats(conn, candidates.iter().map(|c| c.chat_guid.as_str()))?;
     Ok(Retrieved { candidates, chats })
+}
+
+fn keyword_leg(
+    conn: &mut SqliteConnection,
+    query: &RetrieveQuery<'_>,
+    expression: String,
+) -> Result<Vec<i64>, StoreError> {
+    let guids = query.chat_guids.map(serde_json::to_string).transpose()?;
+    let (after, before) = query.range.bounds();
+    let ranked: Vec<RankedChunk> = diesel::sql_query(format!(
+        "SELECT c.id FROM embedding_chunk_words f CROSS JOIN embedding_chunk c ON c.id = f.rowid
+          WHERE f.content MATCH ?1
+            AND {}
+            AND c.span_end_at >= ?3 AND c.span_end_at <= ?4
+          ORDER BY f.rank LIMIT ?5",
+        in_chats("c.source_id")
+    ))
+    .bind::<Text, _>(expression)
+    .bind::<Nullable<Text>, _>(guids)
+    .bind::<BigInt, _>(after)
+    .bind::<BigInt, _>(before)
+    .bind::<BigInt, _>(i64::from(query.limit))
+    .load(conn)?;
+    Ok(ranked.into_iter().map(|chunk| chunk.id).collect())
+}
+
+fn vector_leg(
+    conn: &mut SqliteConnection,
+    query: &RetrieveQuery<'_>,
+    vector: QueryVector<'_>,
+) -> Result<Vec<i64>, StoreError> {
+    let (after, before) = query.range.bounds();
+    let chats = match query.chat_guids {
+        Some(guids) => with_guids(guids)?,
+        None => imessage_chats(),
+    };
+    let chunks = embedding_chunk::table
+        .filter(embedding_chunk::embedding.is_not_null())
+        .filter(embedding_chunk::model.eq(vector.model))
+        .filter(embedding_chunk::source_id.eq_any(chats.select(conversation::id)))
+        .filter(embedding_chunk::span_end_at.ge(after))
+        .filter(embedding_chunk::span_end_at.le(before))
+        .select((
+            embedding_chunk::id,
+            embedding_chunk::embedding.assume_not_null(),
+        ));
+    let mut scored: Vec<(f32, i64)> = Vec::new();
+    for row in chunks.load_iter::<(i64, Vec<u8>), _>(conn)? {
+        let (id, embedding) = row?;
+        if let Some(score) = chunk::dot(vector.values, &embedding) {
+            scored.push((score, id));
+        }
+    }
+    scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+    scored.truncate(query.limit as usize);
+    Ok(scored.into_iter().map(|(_, id)| id).collect())
 }
 
 /// An FTS5 expression from free text: words are OR-ed so BM25 ranks by how many match,
@@ -482,7 +568,7 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The chats in `chat_guids` with their activity, without any message text.
-pub fn stats(conn: &Connection, chat_guids: &[String]) -> Result<Vec<Chat>, StoreError> {
+pub fn stats(conn: &mut SqliteConnection, chat_guids: &[String]) -> Result<Vec<Chat>, StoreError> {
     let mut chats = chats_by_guid(conn, chat_guids)?;
     attach_newest_message(conn, &mut chats, Detail::MetadataOnly)?;
     Ok(chats)
@@ -506,136 +592,188 @@ fn like_contains(query: &str) -> String {
     pattern
 }
 
-fn select_chats(
-    conn: &Connection,
-    sql: &str,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Vec<Chat>, StoreError> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map(params, |r| {
-        Ok((
-            Chat {
-                chat_guid: r.get(0)?,
-                handle: r.get(1)?,
-                is_group: r.get(2)?,
-                display_name: r.get(3)?,
-                group_id: r.get(4)?,
-                original_group_id: r.get(5)?,
-                contact_name: r.get(6)?,
-                participants: Vec::new(),
-                participant_count: 1,
-                hidden_from_ai: None,
-                message_count: r.get(8)?,
-                last_message_at: iso_from_unix_ms(r.get(9)?),
-                last_from_me: None,
-                last_preview: None,
-                last_attachments: Vec::new(),
-            },
-            r.get::<_, String>(7)?,
-        ))
-    })?;
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = conversation)]
+struct StoredChat {
+    id: i64,
+    external_conversation_id: String,
+    is_group: bool,
+    message_count: i64,
+    participant_count: i64,
+    last_activity_at: i64,
+    metadata: String,
+}
 
-    let mut chats = Vec::new();
-    for row in rows {
-        let (mut chat, participants) = row?;
-        chat.participants = serde_json::from_str(&participants)?;
-        if chat.is_group {
-            chat.participant_count = chat.participants.len();
-        }
-        chats.push(chat);
+fn load_chats(conn: &mut SqliteConnection, chats: Chats<'_>) -> Result<Vec<Chat>, StoreError> {
+    let rows: Vec<StoredChat> = chats.select(StoredChat::as_select()).load(conn)?;
+    let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let mut participants: HashMap<i64, Vec<Participant>> = HashMap::new();
+    let people: Vec<(i64, String, Option<String>)> = conversation_participant::table
+        .filter(is_in("conversation_participant.conversation_id", &ids)?)
+        .order((
+            conversation_participant::conversation_id,
+            conversation_participant::position,
+        ))
+        .select((
+            conversation_participant::conversation_id,
+            conversation_participant::value,
+            conversation_participant::name,
+        ))
+        .load(conn)?;
+    for (id, handle, contact_name) in people {
+        participants.entry(id).or_default().push(Participant {
+            handle,
+            contact_name,
+        });
     }
-    Ok(chats)
+    rows.into_iter()
+        .map(|row| {
+            let people = participants.remove(&row.id).unwrap_or_default();
+            to_chat(row, people)
+        })
+        .collect()
+}
+
+fn to_chat(row: StoredChat, mut people: Vec<Participant>) -> Result<Chat, StoreError> {
+    let mut metadata: Map<String, Value> = serde_json::from_str(&row.metadata)?;
+    let mut text = |key: &str| match metadata.remove(key) {
+        Some(Value::String(text)) => Some(text),
+        _ => None,
+    };
+    let contact_name = if row.is_group {
+        None
+    } else {
+        std::mem::take(&mut people)
+            .into_iter()
+            .next()
+            .and_then(|person| person.contact_name)
+    };
+    Ok(Chat {
+        chat_guid: row.external_conversation_id,
+        handle: text(CHAT_IDENTIFIER).unwrap_or_default(),
+        is_group: row.is_group,
+        display_name: text(NAME),
+        group_id: text(GROUP_ID),
+        original_group_id: text(ORIGINAL_GROUP_ID),
+        participants: people,
+        participant_count: usize::try_from(row.participant_count).unwrap_or_default(),
+        hidden_from_ai: None,
+        contact_name,
+        last_message_at: iso_from_unix_ms(row.last_activity_at),
+        message_count: row.message_count,
+        last_from_me: None,
+        last_preview: None,
+        last_attachments: Vec::new(),
+    })
+}
+
+/// The name in a conversation's `metadata`.
+pub(super) fn conversation_name(metadata: &str) -> Result<Option<String>, StoreError> {
+    let mut metadata: Map<String, Value> = serde_json::from_str(metadata)?;
+    Ok(match metadata.remove(NAME) {
+        Some(Value::String(name)) => Some(name),
+        _ => None,
+    })
 }
 
 fn attach_newest_message(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     chats: &mut [Chat],
     detail: Detail,
 ) -> Result<(), StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT is_from_me, body, attachments FROM message
-          WHERE chat_guid = ?1 ORDER BY delivered_at DESC, id DESC LIMIT 1",
-    )?;
+    type Newest = (String, Option<String>, Option<String>);
     for chat in chats {
-        let newest: Option<(bool, Option<String>, Option<String>)> = stmt
-            .query_row([&chat.chat_guid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        let id = conversation::table
+            .filter(conversation::channel.eq(CHANNEL))
+            .filter(conversation::external_conversation_id.eq(&chat.chat_guid))
+            .select(conversation::id)
+            .single_value();
+        let newest: Option<Newest> = conversation_message::table
+            .filter(conversation_message::conversation_id.nullable().eq(id))
+            .order((
+                conversation_message::delivered_at.desc(),
+                conversation_message::id.desc(),
+            ))
+            .select((
+                conversation_message::sender_type,
+                conversation_message::body,
+                conversation_message::metadata,
+            ))
+            .first(conn)
             .optional()?;
-        let Some((is_from_me, body, attachments)) = newest else {
+        let Some((sender_type, body, metadata)) = newest else {
             continue;
         };
-        chat.last_from_me = Some(is_from_me);
+        chat.last_from_me = Some(sender_type == SenderType::Me.as_str());
         if detail == Detail::WithPreview {
             chat.last_preview = body.map(|body| body.chars().take(PREVIEW_CHARS).collect());
-            chat.last_attachments = parse_attachments(attachments.as_deref())?;
+            chat.last_attachments = attachments(metadata.as_deref())?;
         }
     }
     Ok(())
 }
 
-fn parse_attachments(json: Option<&str>) -> Result<Vec<Attachment>, StoreError> {
-    Ok(json
-        .map(serde_json::from_str)
+fn attachments(metadata: Option<&str>) -> Result<Vec<Attachment>, StoreError> {
+    let Some(metadata) = metadata else {
+        return Ok(Vec::new());
+    };
+    let mut metadata: Map<String, Value> = serde_json::from_str(metadata)?;
+    Ok(metadata
+        .remove(ATTACHMENTS)
+        .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default())
 }
 
-const MESSAGE_COLUMNS: &str = "m.id, m.guid, m.chat_guid, m.sender_handle, m.is_from_me, m.body, \
-     m.attachments, m.delivered_at";
-
+#[derive(Queryable, Selectable, QueryableByName)]
+#[diesel(table_name = conversation_message)]
 struct StoredMessage {
     id: i64,
-    guid: String,
-    chat_guid: String,
-    sender_handle: Option<String>,
-    is_from_me: bool,
+    #[diesel(select_expression = conversation::external_conversation_id)]
+    #[diesel(sql_type = Text)]
+    external_conversation_id: String,
+    external_message_id: String,
+    sender_type: String,
+    sender_external_id: Option<String>,
     body: Option<String>,
-    attachments: Option<String>,
+    metadata: Option<String>,
     delivered_at: i64,
 }
 
-fn stored_message(r: &Row<'_>) -> rusqlite::Result<StoredMessage> {
-    Ok(StoredMessage {
-        id: r.get(0)?,
-        guid: r.get(1)?,
-        chat_guid: r.get(2)?,
-        sender_handle: r.get(3)?,
-        is_from_me: r.get(4)?,
-        body: r.get(5)?,
-        attachments: r.get(6)?,
-        delivered_at: r.get(7)?,
-    })
-}
-
-fn to_messages(conn: &Connection, rows: Vec<StoredMessage>) -> Result<Vec<Message>, StoreError> {
-    let mut lookup = conn.prepare("SELECT name FROM contact_name WHERE handle_norm = ?1")?;
-    let mut names: HashMap<String, Option<String>> = HashMap::new();
-
-    let mut messages = Vec::with_capacity(rows.len());
-    for row in rows {
-        let sender_name = match row.sender_handle.as_deref().filter(|_| !row.is_from_me) {
-            Some(sender) => {
-                if let Some(known) = names.get(sender) {
-                    known.clone()
-                } else {
-                    let name: Option<String> = lookup
-                        .query_row([handle::normalize(sender)], |r| r.get(0))
-                        .optional()?;
-                    names.insert(sender.to_owned(), name.clone());
-                    name
-                }
-            }
-            None => None,
-        };
-        messages.push(Message {
-            id: row.guid,
-            chat_guid: row.chat_guid,
-            is_from_me: row.is_from_me,
-            sender_handle: row.sender_handle,
-            sender_name,
-            body: row.body,
-            attachments: parse_attachments(row.attachments.as_deref())?,
-            delivered_at: iso_from_unix_ms(row.delivered_at).unwrap_or_default(),
-        });
-    }
-    Ok(messages)
+fn to_messages(
+    conn: &mut SqliteConnection,
+    rows: Vec<StoredMessage>,
+) -> Result<Vec<Message>, StoreError> {
+    let senders: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row.sender_external_id.as_deref())
+        .map(handle::normalize)
+        .collect();
+    let senders: Vec<String> = senders.into_iter().collect();
+    let names: Names = contact_name::table
+        .filter(is_in("contact_name.value_norm", &senders)?)
+        .select((contact_name::value_norm, contact_name::name))
+        .load(conn)?
+        .into_iter()
+        .collect();
+    rows.into_iter()
+        .map(|row| {
+            let is_from_me = row.sender_type == SenderType::Me.as_str();
+            let sender_name = row
+                .sender_external_id
+                .as_deref()
+                .filter(|_| !is_from_me)
+                .and_then(|sender| names.get(&handle::normalize(sender)).cloned());
+            Ok(Message {
+                id: row.external_message_id,
+                chat_guid: row.external_conversation_id,
+                is_from_me,
+                sender_handle: row.sender_external_id,
+                sender_name,
+                body: row.body,
+                attachments: attachments(row.metadata.as_deref())?,
+                delivered_at: iso_from_unix_ms(row.delivered_at).unwrap_or_default(),
+            })
+        })
+        .collect()
 }

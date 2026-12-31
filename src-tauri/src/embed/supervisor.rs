@@ -538,7 +538,7 @@ impl Supervisor {
 mod tests {
     use super::*;
     use crate::embed::model::tests::{body, hash, serve};
-    use rusqlite::params;
+    use crate::store::testing::{add_chunk, raw};
     use tempfile::TempDir;
 
     struct Fixture {
@@ -550,19 +550,10 @@ mod tests {
     fn fixture(chunks: i64, url: &str, sha256: &str, bytes: usize) -> Fixture {
         let dir = tempfile::tempdir().expect("dir");
         let store = Store::open(dir.path().join("overlook.db")).expect("store");
-        store
-            .write(|conn| {
-                for at in 0..chunks {
-                    conn.execute(
-                        "INSERT INTO chunk (chat_guid, first_message_id, last_message_id,
-                                            span_start_at, span_end_at, content)
-                         VALUES ('chat', ?1, ?1, ?1, ?1, 'hello')",
-                        params![at],
-                    )?;
-                }
-                Ok(())
-            })
-            .expect("seed");
+        let conn = raw(&store);
+        for at in 0..chunks {
+            add_chunk(&conn, at, "hello");
+        }
         let supervisor = Supervisor::new(Config {
             store: Arc::new(store),
             executable: dir.path().join("indexer.sh"),

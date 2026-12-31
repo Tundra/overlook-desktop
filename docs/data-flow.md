@@ -33,7 +33,7 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 
 | File | Contents |
 | --- | --- |
-| `overlook.db` (`overlook.dev.db`), plus `-wal` and `-shm` | A copy of your message text, chats, and the names and handles in Contacts, with a word index and search vectors (`store/schema.rs`) |
+| `overlook.db` (`overlook.dev.db`), plus `-wal` and `-shm` | A copy of your message text, chats, and the names and handles in Contacts, with a word index and search vectors (`src-tauri/migrations/`) |
 | `state.json` (`state.dev.json`) | Server address, device token, your account name and email, a fingerprint of the last signed-in account, settings, the people you added or hid, and upload progress (`state.rs`) |
 | `ai-activity.json` (`ai-activity.dev.json`) | The last 200 entries of "Recent AI access", including search queries (`activity.rs`) |
 | `models/` | The search model and a file recording which app version last warmed it up (`embed/model.rs`, `embed/supervisor.rs`) |
@@ -45,7 +45,10 @@ Everything is in `~/Library/Application Support/Overlook/`. Development builds u
 - **Only the same account gets its AI settings back.** If another account signs in, they reset: AI access is not paused, no chat is hidden, and "Recent AI access" is cleared. Then the new account's own pause and hidden chats apply. The app also asks again which chats AI can see. The list of chats kept for the server (see "Chat facts for people you added") starts empty, so the server is not told which chats the last account had. The message index, the search model, and the login item and battery settings stay, because they belong to this Mac (`state.rs`, `signed_in`; `sync/pairing.rs`).
 - The app recognizes your account by the fingerprint: a one-way hash (SHA-256) of the server address and your account ID. The ID itself is not saved. If the server sends no ID, no fingerprint is saved, and the next sign-in resets the settings.
 - "Uninstall Overlook…", in Settings, signs out, removes the login item, moves the app to the Trash and quits. It asks the same question. Ticking both also deletes the settings file and what macOS keeps for the app in `~/Library`: `Caches`, `WebKit`, `HTTPStorages`, `Saved Application State` and `Preferences` (`uninstall.rs`). **Dragging the app to the Trash deletes none of this**, because macOS does not tell an app that it is being removed. There is no background helper that watches for it.
-- "Back up…" writes a copy of `overlook.db` to a file you choose. **The backup is not encrypted.** It holds your messages, and no token or settings. "Restore…" checks that the file was made from this Mac's Messages history before it replaces `overlook.db` (`store/backup.rs`).
+- `overlook.db` keeps chats in `conversation`, who is in them in `conversation_participant`, and messages in `conversation_message`. The search passages and their vectors are in `embedding_chunk`. `contact_name` holds the names from Contacts, `source_feed_item` the chat facts described below, and `source_stream` how far Messages has been read (`src-tauri/migrations/`).
+- Each chat and message is stored under the identifier Messages gives it, not under its row number in `chat.db`. Only the reading position is a row number.
+- An app update can change the layout of `overlook.db`. It does so in place and keeps your data. From version 0.28.0 on, the app does not open or delete a file that a newer version made. Versions up to 0.27.4 delete a file they do not recognize and build a new one from Messages (`store/migrate.rs`).
+- "Back up…" writes a copy of `overlook.db` to a file you choose. **The backup is not encrypted.** It holds your messages, and no token or settings. "Restore…" checks that messages you sent are in both the file and your Messages history before it replaces `overlook.db`, so a backup from another Mac of yours with the same messages also works. The app then reads Messages again from the start and adds what the backup does not have (`store/backup.rs`).
 - After you first sign in, the app adds a login item so it starts with your Mac. You can turn that off in Settings (`autostart.rs`).
 
 ## Where it connects

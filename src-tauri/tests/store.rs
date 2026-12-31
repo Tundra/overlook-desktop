@@ -1,16 +1,20 @@
 //! Local store ingest and queries, against a synthetic `chat.db`
 //! (same rationale as `tests/queries.rs`).
 
+use std::path::{Path, PathBuf};
+
 use overlook_lib::addressbook::Names;
 use overlook_lib::chatdb::time::iso_from_unix_ms;
 use overlook_lib::store::query::{
     self, Attachment, Chat, DirectoryQuery, GrepQuery, GrepResult, Message, Participant, TimeRange,
 };
-use overlook_lib::store::{chunk, feed, IngestOutcome, Store};
+use overlook_lib::store::{chunk, feed, IngestOutcome, Store, StoreError};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
 mod common;
+mod legacy;
+mod raw;
 
 /// Apple seconds of the fixture's first message.
 const T0: i64 = 700_000_000;
@@ -302,6 +306,9 @@ fn a_chat_deleted_from_messages_leaves_the_store_and_its_indexes() {
     assert_eq!(fixture.message_count(), 8);
     assert_eq!(fixture.grep("deals"), Vec::<String>::new());
     assert_eq!(fixture.grep("0%"), Vec::<String>::new());
+    raw::open(&fixture.store)
+        .execute_batch(include_str!("../src/store/text_index_check.sql"))
+        .expect("text indexes");
     let (chats, total) = fixture.directory(DirectoryQuery {
         limit: 200,
         ..Default::default()
@@ -356,7 +363,7 @@ fn deleting_the_newest_message_does_not_rebuild() {
 }
 
 #[test]
-fn another_schema_version_or_a_corrupt_file_is_rebuilt() {
+fn a_store_too_old_to_upgrade_or_a_corrupt_file_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("overlook.db");
     let chat_db = chat_db();
@@ -365,10 +372,14 @@ fn another_schema_version_or_a_corrupt_file_is_rebuilt() {
     store.ingest(&chat_db, &names()).unwrap();
     drop(store);
 
-    Connection::open(&path)
-        .unwrap()
-        .execute("UPDATE meta SET value = 0 WHERE key = 'schema_version'", [])
-        .unwrap();
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "DROP TABLE __diesel_schema_migrations;
+         CREATE TABLE meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+         INSERT INTO meta VALUES ('schema_version', 2);",
+    )
+    .unwrap();
+    drop(old);
     let store = Store::open(&path).unwrap();
     assert_eq!(store.read(query::counts).unwrap().messages, 0);
     assert_eq!(store.ingest(&chat_db, &names()).unwrap().messages_added, 9);
@@ -382,124 +393,205 @@ fn another_schema_version_or_a_corrupt_file_is_rebuilt() {
     assert_eq!(store.ingest(&chat_db, &names()).unwrap().messages_added, 9);
 }
 
-/// Strips what version 5 added, as a version 4 app left the store.
-const TO_VERSION_4: &str = "
-    DROP TRIGGER chunk_rev_insert;
-    DROP TRIGGER chunk_rev_delete;
-    DROP TRIGGER chunk_rev_embed;
-    DROP INDEX chunk_key;
-    ALTER TABLE chunk DROP COLUMN key;
-    DELETE FROM meta WHERE key = 'chunk_rev';
-    UPDATE meta SET value = 4 WHERE key = 'schema_version';";
-
-fn stored_version(store: &Store) -> i64 {
-    store
-        .read(|conn| {
-            Ok(conn.query_row(
-                "SELECT value FROM meta WHERE key = 'schema_version'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap()
-}
-
 fn chunk_keys(store: &Store) -> Vec<String> {
-    store
-        .read(|conn| {
-            let mut stmt = conn.prepare("SELECT key FROM chunk ORDER BY key")?;
-            let keys = stmt.query_map([], |r| r.get(0))?;
-            Ok(keys.collect::<Result<_, _>>()?)
-        })
+    raw::open(store)
+        .prepare("SELECT chunk_key FROM embedding_chunk ORDER BY chunk_key")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
         .unwrap()
 }
 
-/// Versions 4 and 5 only added tables and columns; rebuilding would re-embed every message.
+/// Rebuilding would embed every message again.
 #[test]
-fn a_version_3_store_is_upgraded_in_place() {
+fn a_store_from_before_migrations_is_upgraded_in_place() {
+    let fixture = ingested();
+    raw::open(&fixture.store)
+        .execute(
+            "UPDATE embedding_chunk SET model = 'm', embedding = x'0000803f'",
+            [],
+        )
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("overlook.db");
-    let chat_db = chat_db();
-
-    let store = Store::open(&path).unwrap();
-    store.ingest(&chat_db, &names()).unwrap();
-    let keys = chunk_keys(&store);
-    drop(store);
-
-    let v3 = Connection::open(&path).unwrap();
-    v3.execute_batch(TO_VERSION_4).unwrap();
-    v3.execute_batch(
-        "UPDATE chunk SET model = 'm', embedding = x'0000803f';
-         DROP TABLE feed_item;
-         DELETE FROM meta WHERE key IN ('feed_epoch', 'feed_rev');
-         UPDATE meta SET value = 3 WHERE key = 'schema_version';",
-    )
-    .unwrap();
-    drop(v3);
+    legacy::write_version_3(&fixture.store, &path);
 
     let store = Store::open(&path).unwrap();
     let counts = store.read(query::counts).unwrap();
-    assert_eq!(counts.messages, 9);
+    assert_eq!((counts.chats, counts.messages), (6, 9));
     assert!(counts.chunks > 0);
     assert_eq!(counts.embedded, counts.chunks, "embeddings survive");
     assert_eq!(
         chunk_keys(&store),
-        keys,
+        chunk_keys(&fixture.store),
         "keys are what a fresh build gives"
     );
+    let everything = |store: &Store| {
+        let page = DirectoryQuery {
+            limit: 100,
+            ..Default::default()
+        };
+        store
+            .read(|conn| query::directory_list(conn, &page))
+            .unwrap()
+    };
+    assert_eq!(everything(&store), everything(&fixture.store));
     assert_eq!(
-        store.ingest(&chat_db, &names()).unwrap(),
-        IngestOutcome::default()
+        store.ingest(&fixture.chat_db, &names()).unwrap(),
+        IngestOutcome::default(),
+        "nothing is read or written again"
     );
     let head = store
         .read(|conn| feed::head(conn, "imessage.stats"))
         .unwrap();
     assert_eq!((head.epoch.len(), head.head), (32, 0));
-    assert_eq!(stored_version(&store), 5);
-    assert!(
-        store
-            .write(|conn| feed::reconcile(conn, "imessage.stats", [("k".into(), 1.into())]))
-            .unwrap()
-            .moved
+}
+
+/// The migration cannot normalize such a number, so the first ingest does.
+#[test]
+fn a_group_member_with_a_formatted_number_is_corrected_once_after_the_upgrade() {
+    let fixture = empty();
+    fixture
+        .chat_db
+        .execute_batch("UPDATE handle SET id = '(555) 987-6543' WHERE ROWID = 2;")
+        .unwrap();
+    fixture.ingest(&names());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlook.db");
+    legacy::write_version_3(&fixture.store, &path);
+
+    let store = Store::open(&path).unwrap();
+    let outcome = store.ingest(&fixture.chat_db, &names()).unwrap();
+    assert_eq!((outcome.messages_added, outcome.rebuilt), (0, false));
+    assert_eq!(outcome.chats_changed, 2, "the two groups with that member");
+    assert_eq!(
+        store.ingest(&fixture.chat_db, &names()).unwrap(),
+        IngestOutcome::default()
     );
 }
 
 #[test]
-fn a_version_4_store_gets_chunk_keys_and_keeps_its_feed() {
+fn an_ingest_with_nothing_new_does_not_wait_for_another_writer() {
+    let fixture = ingested();
+    let indexer = raw::open(&fixture.store);
+    indexer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    assert_eq!(fixture.ingest(&names()), IngestOutcome::default());
+    indexer.execute_batch("ROLLBACK;").unwrap();
+}
+
+#[test]
+fn a_chat_that_changes_its_row_number_keeps_its_messages_and_vectors() {
+    let fixture = ingested();
+    let pending = fixture
+        .store
+        .read(|conn| chunk::pending(conn, "m", 100))
+        .unwrap();
+    let vectors: Vec<_> = pending.iter().map(|c| (c.id, vec![1.0])).collect();
+    fixture
+        .store
+        .write(|conn| chunk::save_embeddings(conn, "m", &vectors))
+        .unwrap();
+    fixture
+        .chat_db
+        .execute_batch(
+            "UPDATE chat SET ROWID = 60 WHERE ROWID = 6;
+             UPDATE chat_message_join SET chat_id = 60 WHERE chat_id = 6;
+             UPDATE chat_handle_join SET chat_id = 60 WHERE chat_id = 6;",
+        )
+        .unwrap();
+    assert_eq!(fixture.ingest(&names()), IngestOutcome::default());
+    let counts = fixture.store.read(query::counts).unwrap();
+    assert_eq!((counts.messages, counts.embedded), (9, counts.chunks));
+}
+
+fn everything(fixture: &Fixture) -> (Vec<Chat>, Vec<Message>) {
+    let chats = fixture.store.read(query::all_chats).unwrap();
+    let guids = guids(&chats);
+    let guids: Vec<&str> = guids.iter().map(String::as_str).collect();
+    let messages = fixture.range(&guids, TimeRange::default(), 100);
+    (chats, messages)
+}
+
+#[test]
+fn a_chat_that_changes_its_guid_keeps_its_history() {
+    let rename = "UPDATE chat SET guid = 'any;-;+15551234567' WHERE ROWID = 1;";
+    let new_message = format!(
+        "INSERT INTO chat (ROWID, guid, chat_identifier, style) VALUES (7, 'new', '72645', 45);
+         INSERT INTO message (ROWID, guid, text, date, handle_id)
+            VALUES (11, 'm11', 'your code', {T0} + 900, 1);
+         INSERT INTO chat_message_join VALUES (7, 11, {T0} + 900);"
+    );
+    for changes in [rename.to_owned(), format!("{rename}{new_message}")] {
+        let renamed = ingested();
+        renamed.chat_db.execute_batch(&changes).unwrap();
+        renamed.ingest(&names());
+
+        let fresh = empty();
+        fresh.chat_db.execute_batch(&changes).unwrap();
+        fresh.ingest(&names());
+        let (chats, messages) = everything(&renamed);
+        let (mut expected, expected_messages) = everything(&fresh);
+        let by_guid = |a: &Chat, b: &Chat| a.chat_guid.cmp(&b.chat_guid);
+        let mut chats = chats;
+        chats.sort_by(by_guid);
+        expected.sort_by(by_guid);
+        assert_eq!(chats, expected);
+        assert_eq!(messages, expected_messages);
+        assert_eq!(chunk_keys(&renamed.store), chunk_keys(&fresh.store));
+        assert_eq!(renamed.ingest(&names()), IngestOutcome::default());
+    }
+}
+
+/// Messages keeps the rows of a deleted chat for a while, outside any chat.
+#[test]
+fn a_deleted_chat_does_not_start_the_reading_over() {
+    let fixture = ingested();
+    fixture
+        .chat_db
+        .execute_batch("DELETE FROM chat_message_join WHERE chat_id = 6;")
+        .unwrap();
+    fixture.ingest(&names());
+    let cursor: i64 = raw::open(&fixture.store)
+        .query_row(
+            "SELECT cursor ->> 'messageRowId' FROM source_stream",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursor, 10);
+}
+
+/// As an old app left it when it was quit during its first read.
+#[test]
+fn messages_an_old_store_has_no_chat_for_come_back_after_the_upgrade() {
+    let fixture = ingested();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("overlook.db");
-    let chat_db = chat_db();
+    legacy::write_version_3(&fixture.store, &path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DELETE FROM chat WHERE id > 1; DELETE FROM chunk;")
+        .unwrap();
 
     let store = Store::open(&path).unwrap();
-    store.ingest(&chat_db, &names()).unwrap();
-    store
-        .write(|conn| feed::reconcile(conn, "imessage.stats", [("k".into(), 1.into())]))
-        .unwrap();
-    let keys = chunk_keys(&store);
-    drop(store);
+    assert!(store.read(query::message_count).unwrap() < 9);
+    store.ingest(&fixture.chat_db, &names()).unwrap();
+    assert_eq!(store.read(query::message_count).unwrap(), 9);
+    let upgraded = Fixture { store, ..fixture };
+    let fresh = ingested();
+    assert_eq!(everything(&upgraded).1, everything(&fresh).1);
+}
 
-    let v4 = Connection::open(&path).unwrap();
-    v4.execute_batch(TO_VERSION_4).unwrap();
-    drop(v4);
-
-    let store = Store::open(&path).unwrap();
-    assert_eq!(stored_version(&store), 5);
-    assert_eq!(chunk_keys(&store), keys);
-    assert_eq!(
-        store
-            .read(|conn| feed::head(conn, "imessage.stats"))
-            .unwrap()
-            .head,
-        1
-    );
-    let before = store.read(chunk::revision).unwrap();
-    store
-        .write(|conn| {
-            let id: i64 = conn.query_row("SELECT id FROM chunk LIMIT 1", [], |r| r.get(0))?;
-            chunk::save_embeddings(conn, "m", &[(id, vec![1.0])])
-        })
+#[test]
+fn a_message_in_two_chats_is_stored_once() {
+    let fixture = empty();
+    fixture
+        .chat_db
+        .execute_batch("INSERT INTO chat_message_join VALUES (2, 1, 800000000);")
         .unwrap();
-    assert_eq!(store.read(chunk::revision).unwrap(), before + 1);
+    assert_eq!(fixture.ingest(&names()).messages_added, 9);
+    assert_eq!(fixture.message_count(), 9);
 }
 
 #[test]
@@ -524,14 +616,14 @@ fn chunk_changes_move_the_revision_and_manifests_report_vectors() {
         "reads change nothing"
     );
 
-    let id: i64 = store
-        .read(|conn| {
-            Ok(conn.query_row(
-                "SELECT id FROM chunk WHERE chat_guid = ?1",
-                [ADA_DIRECT],
-                |r| r.get(0),
-            )?)
-        })
+    let id: i64 = raw::open(store)
+        .query_row(
+            "SELECT chunk.id FROM embedding_chunk chunk
+               JOIN conversation ON conversation.id = source_id
+              WHERE external_conversation_id = ?1",
+            [ADA_DIRECT],
+            |r| r.get(0),
+        )
         .unwrap();
     store
         .write(|conn| chunk::save_embeddings(conn, "m", &[(id, vec![0.6, 0.8])]))
@@ -597,6 +689,54 @@ fn a_store_reopened_at_the_same_version_keeps_its_data() {
 }
 
 #[test]
+fn a_store_from_a_newer_app_is_refused_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlook.db");
+    let store = Store::open(&path).unwrap();
+    store.ingest(&chat_db(), &names()).unwrap();
+    drop(store);
+    // Left in the write-ahead log, as a crash would: opening for writing would move it to the file.
+    let newer = Connection::open(&path).unwrap();
+    newer
+        .execute_batch(
+            "PRAGMA wal_checkpoint(TRUNCATE);
+             INSERT INTO __diesel_schema_migrations (version) VALUES ('99990101000000');",
+        )
+        .unwrap();
+    let copy = dir.path().join("newer.db");
+    let wal = |path: &Path| PathBuf::from(format!("{}-wal", path.display()));
+    std::fs::copy(&path, &copy).unwrap();
+    std::fs::copy(wal(&path), wal(&copy)).unwrap();
+    drop(newer);
+
+    let bytes = || {
+        (
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(wal(&copy)).unwrap(),
+        )
+    };
+    let before = bytes();
+    assert_ne!(before.1.len(), 0);
+    let store = Store::new(&copy);
+    for _ in 0..2 {
+        let error = store.ingest(&chat_db(), &names()).unwrap_err();
+        assert!(matches!(error, StoreError::TooNew));
+        assert_eq!(
+            error.to_string(),
+            "Overlook's data on this Mac was made by a newer version of Overlook. \
+             Update the app, then try again."
+        );
+        assert!(matches!(store.read(query::counts), Err(StoreError::TooNew)));
+        assert!(matches!(
+            Store::open_existing(&copy),
+            Err(StoreError::TooNew)
+        ));
+    }
+    drop(store);
+    assert_eq!(bytes(), before);
+}
+
+#[test]
 fn opening_an_existing_store_never_creates_or_replaces_one() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("overlook.db");
@@ -611,13 +751,7 @@ fn opening_an_existing_store_never_creates_or_replaces_one() {
     let text = dir.path().join("notes.txt");
     std::fs::write(&text, b"not a database, but long enough to look at").unwrap();
     let older = dir.path().join("older.db");
-    Store::open(&older)
-        .unwrap()
-        .write(|conn| {
-            conn.execute("UPDATE meta SET value = 4 WHERE key = 'schema_version'", [])?;
-            Ok(())
-        })
-        .unwrap();
+    legacy::write_version_3(&ingested().store, &older);
     for file in [&other, &text, &older] {
         let before = std::fs::read(file).unwrap();
         assert!(Store::open_existing(file).is_err(), "{}", file.display());
@@ -630,12 +764,7 @@ fn opening_an_existing_store_never_creates_or_replaces_one() {
         .unwrap();
     let store = Store::open_existing(&path).unwrap();
     assert_eq!(store.read(query::counts).unwrap().messages, 9);
-    store
-        .write(|conn| {
-            conn.execute("UPDATE meta SET value = value", [])?;
-            Ok(())
-        })
-        .unwrap();
+    store.write(feed::reset).unwrap();
 }
 
 #[cfg(unix)]

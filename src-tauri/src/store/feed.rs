@@ -5,12 +5,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use rusqlite::{params, Connection, TransactionBehavior};
+use diesel::prelude::*;
+use diesel::sqlite::SqliteConnection;
+use diesel::upsert::excluded;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use super::schema::{META_FEED_EPOCH, META_FEED_REV};
+use super::schema::{source_feed_item, store_state};
+use super::sql::new_epoch;
 use super::StoreError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,7 +58,7 @@ pub struct Reconciled {
 
 /// A key listed twice keeps its last value.
 pub fn reconcile(
-    conn: &mut Connection,
+    conn: &mut SqliteConnection,
     feed: &str,
     snapshot: impl IntoIterator<Item = (String, Value)>,
 ) -> Result<Reconciled, StoreError> {
@@ -63,19 +66,25 @@ pub fn reconcile(
         .into_iter()
         .map(|(key, value)| (key, canonical_json(&value)))
         .collect();
+    conn.immediate_transaction(|tx| apply(tx, feed, &wanted))
+}
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let stored: HashMap<String, (String, bool)> = {
-        let mut stmt = tx.prepare("SELECT key, hash, removed FROM feed_item WHERE feed = ?1")?;
-        let rows = stmt.query_map([feed], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    let mut rev: i64 = tx.query_row(
-        "SELECT value FROM meta WHERE key = ?1",
-        [META_FEED_REV],
-        |r| r.get(0),
-    )?;
-    let start = rev;
+fn apply(
+    tx: &mut SqliteConnection,
+    feed: &str,
+    wanted: &BTreeMap<String, String>,
+) -> Result<Reconciled, StoreError> {
+    let stored: HashMap<String, (String, bool)> = source_feed_item::table
+        .filter(source_feed_item::feed.eq(feed))
+        .select((
+            source_feed_item::key,
+            (source_feed_item::hash, source_feed_item::removed),
+        ))
+        .load(tx)?
+        .into_iter()
+        .collect();
+    let start: i64 = store_state::table.select(store_state::feed_rev).first(tx)?;
+    let mut rev = start;
     let mut tombstoned: Vec<String> = stored
         .iter()
         .filter(|(key, (_, removed))| !removed && !wanted.contains_key(*key))
@@ -83,39 +92,48 @@ pub fn reconcile(
         .collect();
     tombstoned.sort();
 
-    {
-        let mut upsert = tx.prepare(
-            "INSERT INTO feed_item (feed, key, rev, hash, value, removed)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0)
-             ON CONFLICT (feed, key) DO UPDATE
-                SET rev = excluded.rev, hash = excluded.hash, value = excluded.value, removed = 0",
-        )?;
-        for (key, json) in &wanted {
-            let hash = item_hash(json);
-            if matches!(stored.get(key), Some((stored_hash, false)) if *stored_hash == hash) {
-                continue;
-            }
-            rev += 1;
-            upsert.execute(params![feed, key, rev, hash, json])?;
+    for (key, json) in wanted {
+        let hash = item_hash(json);
+        if matches!(stored.get(key), Some((stored_hash, false)) if *stored_hash == hash) {
+            continue;
         }
-
-        let mut tombstone = tx.prepare(
-            "UPDATE feed_item SET rev = ?3, value = NULL, removed = 1 WHERE feed = ?1 AND key = ?2",
-        )?;
-        for key in &tombstoned {
-            rev += 1;
-            tombstone.execute(params![feed, key, rev])?;
-        }
+        rev += 1;
+        diesel::insert_into(source_feed_item::table)
+            .values((
+                source_feed_item::feed.eq(feed),
+                source_feed_item::key.eq(key),
+                source_feed_item::rev.eq(rev),
+                source_feed_item::hash.eq(hash),
+                source_feed_item::value.eq(json),
+                source_feed_item::removed.eq(false),
+            ))
+            .on_conflict((source_feed_item::feed, source_feed_item::key))
+            .do_update()
+            .set((
+                source_feed_item::rev.eq(excluded(source_feed_item::rev)),
+                source_feed_item::hash.eq(excluded(source_feed_item::hash)),
+                source_feed_item::value.eq(excluded(source_feed_item::value)),
+                source_feed_item::removed.eq(false),
+            ))
+            .execute(tx)?;
+    }
+    for key in &tombstoned {
+        rev += 1;
+        diesel::update(source_feed_item::table.find((feed, key)))
+            .set((
+                source_feed_item::rev.eq(rev),
+                source_feed_item::value.eq(None::<String>),
+                source_feed_item::removed.eq(true),
+            ))
+            .execute(tx)?;
     }
 
     if rev == start {
         return Ok(Reconciled::default());
     }
-    tx.execute(
-        "UPDATE meta SET value = ?2 WHERE key = ?1",
-        params![META_FEED_REV, rev],
-    )?;
-    tx.commit()?;
+    diesel::update(store_state::table)
+        .set(store_state::feed_rev.eq(rev))
+        .execute(tx)?;
     Ok(Reconciled {
         moved: true,
         tombstoned,
@@ -123,93 +141,87 @@ pub fn reconcile(
 }
 
 /// For a new account: what the feeds held for the last one is not sent again, even as removals.
-pub fn reset(conn: &mut Connection) -> Result<(), StoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute("DELETE FROM feed_item", [])?;
-    tx.execute(
-        "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = ?1",
-        [META_FEED_EPOCH],
-    )?;
-    tx.execute("UPDATE meta SET value = 0 WHERE key = ?1", [META_FEED_REV])?;
-    tx.commit()?;
-    Ok(())
+pub fn reset(conn: &mut SqliteConnection) -> Result<(), StoreError> {
+    conn.immediate_transaction(|tx| {
+        diesel::delete(source_feed_item::table).execute(tx)?;
+        diesel::update(store_state::table)
+            .set((
+                store_state::feed_epoch.eq(new_epoch()),
+                store_state::feed_rev.eq(0),
+            ))
+            .execute(tx)?;
+        Ok(())
+    })
 }
 
-pub fn head(conn: &Connection, feed: &str) -> Result<FeedHead, StoreError> {
+pub fn head(conn: &mut SqliteConnection, feed: &str) -> Result<FeedHead, StoreError> {
+    let head: Option<i64> = source_feed_item::table
+        .filter(source_feed_item::feed.eq(feed))
+        .select(diesel::dsl::max(source_feed_item::rev))
+        .first(conn)?;
     Ok(FeedHead {
         epoch: epoch(conn)?,
-        head: conn.query_row(
-            "SELECT COALESCE(MAX(rev), 0) FROM feed_item WHERE feed = ?1",
-            [feed],
-            |r| r.get(0),
-        )?,
+        head: head.unwrap_or(0),
     })
 }
 
 /// Items with `rev > since`, oldest first; the digest comes with the page that reaches head.
 pub fn changes(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     feed: &str,
     since: i64,
     limit: u32,
 ) -> Result<FeedPage, StoreError> {
+    type Row = (String, i64, String, Option<String>, bool);
     // One read transaction, so head, items and digest come from the same snapshot.
-    let tx = conn.unchecked_transaction()?;
-    let FeedHead { epoch, head } = head(&tx, feed)?;
-    let items = {
-        let mut stmt = tx.prepare(
-            "SELECT key, rev, hash, value, removed FROM feed_item
-              WHERE feed = ?1 AND rev > ?2 ORDER BY rev LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![feed, since, limit], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, bool>(4)?,
+    conn.transaction(|tx| {
+        let FeedHead { epoch, head } = head(tx, feed)?;
+        let rows: Vec<Row> = source_feed_item::table
+            .filter(source_feed_item::feed.eq(feed))
+            .filter(source_feed_item::rev.gt(since))
+            .order(source_feed_item::rev)
+            .limit(limit.into())
+            .select((
+                source_feed_item::key,
+                source_feed_item::rev,
+                source_feed_item::hash,
+                source_feed_item::value,
+                source_feed_item::removed,
             ))
-        })?;
-        let mut items = Vec::new();
-        for row in rows {
-            let (key, rev, hash, value, removed) = row?;
-            items.push(FeedItem {
-                key,
-                rev,
-                hash,
-                value: value
-                    .filter(|_| !removed)
-                    .map(|json| serde_json::from_str(&json))
-                    .transpose()?,
-                removed,
-            });
-        }
-        items
-    };
-    let reached_head = items.last().map_or(true, |item| item.rev >= head);
-    let digest = if reached_head {
-        Some(digest(&tx, feed)?)
-    } else {
-        None
-    };
-    tx.finish()?;
-    Ok(FeedPage {
-        epoch,
-        head,
-        items,
-        digest,
+            .load(tx)?;
+        let items = rows
+            .into_iter()
+            .map(|(key, rev, hash, value, removed)| {
+                Ok(FeedItem {
+                    key,
+                    rev,
+                    hash,
+                    value: value
+                        .filter(|_| !removed)
+                        .map(|json| serde_json::from_str(&json))
+                        .transpose()?,
+                    removed,
+                })
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let reached_head = items.last().map_or(true, |item| item.rev >= head);
+        let digest = reached_head.then(|| digest(tx, feed)).transpose()?;
+        Ok(FeedPage {
+            epoch,
+            head,
+            items,
+            digest,
+        })
     })
 }
 
 /// SHA-256 over `key \t hash \n` of every live item in bytewise key order.
-pub fn digest(conn: &Connection, feed: &str) -> Result<FeedDigest, StoreError> {
-    let mut stmt =
-        conn.prepare("SELECT key, hash FROM feed_item WHERE feed = ?1 AND removed = 0")?;
-    let mut live = stmt
-        .query_map([feed], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+pub fn digest(conn: &mut SqliteConnection, feed: &str) -> Result<FeedDigest, StoreError> {
+    let mut live: Vec<(String, String)> = source_feed_item::table
+        .filter(source_feed_item::feed.eq(feed))
+        .filter(source_feed_item::removed.eq(false))
+        .select((source_feed_item::key, source_feed_item::hash))
+        .load(conn)?;
     live.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut hasher = Sha256::new();
     for (key, hash) in &live {
@@ -224,12 +236,10 @@ pub fn digest(conn: &Connection, feed: &str) -> Result<FeedDigest, StoreError> {
     })
 }
 
-pub fn epoch(conn: &Connection) -> Result<String, StoreError> {
-    Ok(conn.query_row(
-        "SELECT value FROM meta WHERE key = ?1",
-        [META_FEED_EPOCH],
-        |r| r.get(0),
-    )?)
+pub fn epoch(conn: &mut SqliteConnection) -> Result<String, StoreError> {
+    Ok(store_state::table
+        .select(store_state::feed_epoch)
+        .first(conn)?)
 }
 
 pub fn item_hash(json: &str) -> String {

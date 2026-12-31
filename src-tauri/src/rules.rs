@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::Connection;
+use diesel::sqlite::SqliteConnection;
 
 use crate::chatdb::handle;
 use crate::chatdb::sync_queries::ChatSummary;
@@ -173,12 +173,12 @@ impl Rules {
             .collect()
     }
 
-    pub fn judge_store(&self, conn: &Connection) -> Result<Verdicts, StoreError> {
+    pub fn judge_store(&self, conn: &mut SqliteConnection) -> Result<Verdicts, StoreError> {
         Ok(self.judge(&facts(conn)?))
     }
 
     /// What the server may read over the link, decided here so it cannot widen it.
-    pub fn visible(&self, conn: &Connection) -> Result<Visible, StoreError> {
+    pub fn visible(&self, conn: &mut SqliteConnection) -> Result<Visible, StoreError> {
         let only_added = self.visibility == AiVisibility::OverlookOnly;
         if !only_added && self.hidden_chats.is_empty() && self.hidden_handles.is_empty() {
             return Ok(Visible::everything());
@@ -193,7 +193,7 @@ impl Rules {
     }
 }
 
-pub fn facts(conn: &Connection) -> Result<Vec<ChatFacts>, StoreError> {
+pub fn facts(conn: &mut SqliteConnection) -> Result<Vec<ChatFacts>, StoreError> {
     Ok(query::all_chats(conn)?
         .iter()
         .map(ChatFacts::from)

@@ -256,13 +256,10 @@ fn main() {
         None => HashMap::new(),
     };
 
+    let raw = Connection::open(store.path()).expect("open store");
     let results: Vec<ItemResult> = items
         .iter()
-        .map(|item| {
-            store
-                .read(|conn| Ok(evaluate(conn, item, &query_vectors)))
-                .expect("evaluate")
-        })
+        .map(|item| evaluate(&store, &raw, item, &query_vectors))
         .collect();
 
     report(&results, args.details);
@@ -328,11 +325,16 @@ fn names_from(items: &[Item]) -> Names {
         .collect()
 }
 
-fn evaluate(conn: &Connection, item: &Item, vectors: &HashMap<String, Vec<f32>>) -> ItemResult {
+fn evaluate(
+    store: &Store,
+    raw: &Connection,
+    item: &Item,
+    vectors: &HashMap<String, Vec<f32>>,
+) -> ItemResult {
     let resolved: Vec<Resolved> = item
         .gold
         .iter()
-        .filter_map(|gold| resolve(conn, gold))
+        .filter_map(|gold| resolve(raw, gold))
         .collect();
     let gold_chunks: HashSet<&str> = resolved
         .iter()
@@ -357,7 +359,7 @@ fn evaluate(conn: &Connection, item: &Item, vectors: &HashMap<String, Vec<f32>>)
             .map(|query| {
                 let vector = vectors.get(query).map(Vec::as_slice);
                 run_query(
-                    conn,
+                    store,
                     query,
                     vector,
                     scope_chats.as_deref(),
@@ -375,7 +377,14 @@ fn evaluate(conn: &Connection, item: &Item, vectors: &HashMap<String, Vec<f32>>)
         .map(|literal| {
             let gold_messages: HashSet<i64> = resolved.iter().map(|r| r.message_id).collect();
             LiteralSearch {
-                rank: grep_rank(conn, literal, scope_chats.as_deref(), range, &gold_messages),
+                rank: grep_rank(
+                    store,
+                    raw,
+                    literal,
+                    scope_chats.as_deref(),
+                    range,
+                    &gold_messages,
+                ),
             }
         });
 
@@ -394,7 +403,9 @@ fn resolve(conn: &Connection, gold: &Gold) -> Option<Resolved> {
     let at = unix_ms_from_iso(&gold.delivered_at)?;
     let found: Option<(i64, String, i64)> = conn
         .query_row(
-            "SELECT id, chat_guid, delivered_at FROM message
+            "SELECT message.id, external_conversation_id, delivered_at
+               FROM conversation_message message
+               JOIN conversation ON conversation.id = conversation_id
               WHERE delivered_at BETWEEN ?1 AND ?2 AND instr(body, ?3) > 0
               ORDER BY ABS(delivered_at - ?4) LIMIT 1",
             params![at - TIME_SLACK_MS, at + TIME_SLACK_MS, gold.snippet, at],
@@ -406,8 +417,9 @@ fn resolve(conn: &Connection, gold: &Gold) -> Option<Resolved> {
 
     let mut stmt = conn
         .prepare(
-            "SELECT id FROM chunk
-              WHERE chat_guid = ?1
+            "SELECT chunk.id FROM embedding_chunk chunk
+               JOIN conversation ON conversation.id = source_id
+              WHERE external_conversation_id = ?1
                 AND (span_start_at, first_message_id) <= (?2, ?3)
                 AND (span_end_at, last_message_id) >= (?2, ?3)",
         )
@@ -427,27 +439,26 @@ fn resolve(conn: &Connection, gold: &Gold) -> Option<Resolved> {
 }
 
 fn run_query(
-    conn: &Connection,
+    store: &Store,
     query: &str,
     vector: Option<&[f32]>,
     chats: Option<&[String]>,
     range: TimeRange,
     gold: &HashSet<&str>,
 ) -> QueryLegs {
-    let retrieved = query::retrieve(
-        conn,
-        &RetrieveQuery {
-            query,
-            vector: vector.map(|values| QueryVector {
-                model: MODEL_ID,
-                values,
-            }),
-            chat_guids: chats,
-            range,
-            limit: LEG_DEPTH,
-        },
-    )
-    .expect("retrieve");
+    let request = RetrieveQuery {
+        query,
+        vector: vector.map(|values| QueryVector {
+            model: MODEL_ID,
+            values,
+        }),
+        chat_guids: chats,
+        range,
+        limit: LEG_DEPTH,
+    };
+    let retrieved = store
+        .read(|conn| query::retrieve(conn, &request))
+        .expect("retrieve");
 
     let leg = |rank: fn(&query::Candidate) -> Option<u32>| -> Vec<String> {
         let mut ranked: Vec<(u32, &str)> = retrieved
@@ -466,24 +477,24 @@ fn run_query(
 }
 
 fn grep_rank(
-    conn: &Connection,
+    store: &Store,
+    raw: &Connection,
     literal: &str,
     chats: Option<&[String]>,
     range: TimeRange,
     gold: &HashSet<i64>,
 ) -> Option<usize> {
-    let result = query::grep(
-        conn,
-        &GrepQuery {
-            query: literal,
-            chat_guids: chats,
-            range,
-            limit: LEG_DEPTH,
-        },
-    )
-    .expect("grep");
-    let mut by_guid = conn
-        .prepare("SELECT id FROM message WHERE guid = ?1")
+    let request = GrepQuery {
+        query: literal,
+        chat_guids: chats,
+        range,
+        limit: LEG_DEPTH,
+    };
+    let result = store
+        .read(|conn| query::grep(conn, &request))
+        .expect("grep");
+    let mut by_guid = raw
+        .prepare("SELECT id FROM conversation_message WHERE external_message_id = ?1")
         .expect("prepare");
     result
         .matches

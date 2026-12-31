@@ -100,9 +100,8 @@ fn save(store: &Store, rows: &[(i64, Vec<f32>)]) -> Result<(), String> {
 
 fn is_busy(error: &StoreError) -> bool {
     matches!(
-        error,
-        StoreError::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
-            if matches!(failure.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        error.sqlite_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
     )
 }
 
@@ -111,7 +110,7 @@ mod tests {
     use super::*;
     use crate::embed::DIMENSIONS;
     use crate::store::chunk::IndexProgress;
-    use rusqlite::params;
+    use crate::store::testing::{add_chunk, raw};
     use tempfile::TempDir;
 
     const POISON: &str = "poison";
@@ -194,19 +193,10 @@ mod tests {
     fn store_with(contents: &[&str]) -> (Store, TempDir) {
         let dir = tempfile::tempdir().expect("dir");
         let store = Store::open(dir.path().join("overlook.db")).expect("store");
-        store
-            .write(|conn| {
-                for (at, content) in (0_i64..).zip(contents) {
-                    conn.execute(
-                        "INSERT INTO chunk (chat_guid, first_message_id, last_message_id,
-                                            span_start_at, span_end_at, content)
-                         VALUES ('chat', ?1, ?1, ?1, ?1, ?2)",
-                        params![at, content],
-                    )?;
-                }
-                Ok(())
-            })
-            .expect("seed");
+        let conn = raw(&store);
+        for (at, content) in (0_i64..).zip(contents) {
+            add_chunk(&conn, at, content);
+        }
         (store, dir)
     }
 
@@ -219,14 +209,14 @@ mod tests {
     }
 
     fn stored(store: &Store) -> Vec<(String, Option<String>, Option<i64>)> {
-        store
-            .read(|conn| {
-                let mut stmt = conn.prepare(
-                    "SELECT content, model, LENGTH(embedding) FROM chunk ORDER BY span_end_at",
-                )?;
-                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-                Ok(rows.collect::<Result<_, _>>()?)
-            })
+        raw(store)
+            .prepare(
+                "SELECT content, model, LENGTH(embedding) FROM embedding_chunk ORDER BY span_end_at",
+            )
+            .expect("prepare")
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("query")
+            .collect::<Result<_, _>>()
             .expect("stored")
     }
 
@@ -310,11 +300,8 @@ mod tests {
             before_call: Some(Box::new(move |_| {
                 if !deleted {
                     deleted = true;
-                    other
-                        .write(|conn| {
-                            conn.execute("DELETE FROM chunk WHERE content = 'chunk 08'", [])?;
-                            Ok(())
-                        })
+                    raw(&other)
+                        .execute("DELETE FROM embedding_chunk WHERE content = 'chunk 08'", [])
                         .expect("delete");
                 }
             })),
@@ -369,14 +356,12 @@ mod tests {
     #[test]
     fn vectors_from_another_model_are_replaced_last() {
         let (store, _dir) = store_with(&["old", "new"]);
-        let old_id = store
-            .read(|conn| {
-                Ok(
-                    conn.query_row("SELECT id FROM chunk WHERE content = 'old'", [], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                )
-            })
+        let old_id: i64 = raw(&store)
+            .query_row(
+                "SELECT id FROM embedding_chunk WHERE content = 'old'",
+                [],
+                |r| r.get(0),
+            )
             .expect("id");
         store
             .write(|conn| chunk::save_embeddings(conn, "previous-model", &[(old_id, unit())]))

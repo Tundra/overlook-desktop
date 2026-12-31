@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    // `embed_migrations!` does not notice a new migration by itself.
+    println!("cargo:rerun-if-changed=migrations");
     link_clang_runtime();
     tauri_build::build();
 }

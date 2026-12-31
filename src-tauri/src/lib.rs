@@ -16,6 +16,7 @@ pub mod private_fs;
 pub mod relaunch;
 pub mod rules;
 pub mod server;
+pub mod sources;
 pub mod state;
 pub mod store;
 pub mod sync;

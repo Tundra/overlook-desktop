@@ -8,6 +8,7 @@ use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 mod common;
+mod raw;
 
 const T0: i64 = 700_000_000;
 const ADA: &str = "iMessage;-;+15551234567";
@@ -82,15 +83,17 @@ impl Fixture {
 
     /// `(chunk id, content)` in time order for one chat.
     fn chunks(&self, chat: &str) -> Vec<(i64, String)> {
-        self.store
-            .read(|conn| {
-                let mut stmt = conn.prepare(
-                    "SELECT id, content FROM chunk WHERE chat_guid = ?1
-                      ORDER BY span_start_at, first_message_id",
-                )?;
-                let rows = stmt.query_map([chat], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                Ok(rows.collect::<Result<_, _>>()?)
-            })
+        raw::open(&self.store)
+            .prepare(
+                "SELECT chunk.id, content FROM embedding_chunk chunk
+                   JOIN conversation ON conversation.id = source_id
+                  WHERE external_conversation_id = ?1
+                  ORDER BY span_start_at, first_message_id",
+            )
+            .expect("prepare")
+            .query_map([chat], |r| Ok((r.get(0)?, r.get(1)?)))
+            .expect("query")
+            .collect::<Result<_, _>>()
             .expect("chunks")
     }
 
@@ -365,10 +368,7 @@ fn reactions_stay_readable_but_are_left_out_of_search_windows() {
         "[2023-03-08] Ada Lovelace: Try Ichiran in Shibuya"
     );
 
-    let stored: i64 = fixture
-        .store
-        .read(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0))?))
-        .expect("count");
+    let stored: i64 = fixture.store.read(query::message_count).expect("count");
     assert_eq!(stored, 2);
 
     // A reaction arriving later does not reopen the window, so its vector is kept.

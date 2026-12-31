@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 mod common;
+mod raw;
 
 const ADA: &str = "iMessage;-;+15551234567";
 const BOB: &str = "iMessage;-;+15559876543";
@@ -256,18 +257,22 @@ impl Mac {
     }
 
     fn embed(&self, chat: &str, model: &str) {
+        let ids: Vec<i64> = raw::open(&self.store)
+            .prepare(
+                "SELECT chunk.id FROM embedding_chunk chunk
+                   JOIN conversation ON conversation.id = source_id
+                  WHERE external_conversation_id = ?1",
+            )
+            .expect("prepare")
+            .query_map([chat], |r| r.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("ids");
+        let mut unit = vec![0.0; DIMENSIONS];
+        unit[0] = 1.0;
+        let vectors: Vec<(i64, Vec<f32>)> = ids.into_iter().map(|id| (id, unit.clone())).collect();
         self.store
-            .write(|conn| {
-                let ids: Vec<i64> = conn
-                    .prepare("SELECT id FROM chunk WHERE chat_guid = ?1")?
-                    .query_map([chat], |r| r.get(0))?
-                    .collect::<Result<_, _>>()?;
-                let mut unit = vec![0.0; DIMENSIONS];
-                unit[0] = 1.0;
-                let vectors: Vec<(i64, Vec<f32>)> =
-                    ids.into_iter().map(|id| (id, unit.clone())).collect();
-                chunk::save_embeddings(conn, model, &vectors)
-            })
+            .write(|conn| chunk::save_embeddings(conn, model, &vectors))
             .expect("embed");
     }
 }

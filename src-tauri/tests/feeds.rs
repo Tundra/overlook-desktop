@@ -25,6 +25,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 mod common;
+mod raw;
 
 const TEST_FEED: &str = "test.feed";
 const ADA: &str = "iMessage;-;+15551234567";
@@ -229,11 +230,8 @@ fn a_rebuilt_store_has_a_new_epoch_and_starts_from_zero() {
         reopened.read(|conn| feed::head(conn, TEST_FEED)).unwrap(),
         first
     );
-    reopened
-        .write(|conn| {
-            conn.execute("UPDATE meta SET value = 0 WHERE key = 'schema_version'", [])?;
-            Ok(())
-        })
+    raw::open(&reopened)
+        .execute_batch("DROP TABLE __diesel_schema_migrations;")
         .unwrap();
     drop(reopened);
 
